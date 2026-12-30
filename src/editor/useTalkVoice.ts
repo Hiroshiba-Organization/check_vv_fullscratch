@@ -3,6 +3,8 @@ import type { TalkAdjustments, TalkEngine, TalkStyle } from "../service/talkEngi
 import { downloadBlob } from "./downloadBlob";
 import { playWav } from "./playWav";
 
+type SpokenLine = { text: string; styleId?: number; adjustments?: TalkAdjustments };
+
 export function useTalkVoice(engine: TalkEngine) {
   const styles = ref<TalkStyle[]>([]);
   const message = ref("");
@@ -42,18 +44,29 @@ export function useTalkVoice(engine: TalkEngine) {
     }
   }
 
-  async function speak(text: string, styleId: number, filename?: string, adjustments?: TalkAdjustments) {
-    if (!text.trim()) return;
-    const signal = begin("合成中…");
+  function playFrom(lines: readonly SpokenLine[], index: number) {
+    while (index < lines.length && !lines[index].text.trim()) index++;
+    if (index >= lines.length) return;
+    void speak(lines[index], undefined, {
+      number: index + 1,
+      next: () => playFrom(lines, index + 1),
+    });
+  }
+
+  async function speak(line: SpokenLine, filename?: string, sequence?: { number: number; next: () => void }) {
+    const styleId = line.styleId ?? styles.value[0]?.id;
+    if (!line.text.trim() || styleId === undefined) return;
+    const prefix = sequence ? `${sequence.number}行目 ` : "";
+    const signal = begin(prefix + "合成中…");
     function fail(reason: string) {
       if (signal.aborted) return;
       stop();
-      message.value = reason;
+      message.value = prefix + reason;
     }
 
     let wav: Blob;
     try {
-      wav = await engine.synthesize(text, styleId, signal, adjustments);
+      wav = await engine.synthesize(line.text, styleId, signal, line.adjustments);
     } catch {
       fail("音声を合成できません。エンジンの状態を確認してください。");
       return;
@@ -70,14 +83,19 @@ export function useTalkVoice(engine: TalkEngine) {
       return;
     }
 
+    function onEnded() {
+      if (signal.aborted) return;
+      stop();
+      sequence?.next();
+    }
     const playbackError = () => fail("音声を再生できませんでした。");
     try {
-      await playWav(wav, signal, stop, playbackError);
-      if (!signal.aborted) message.value = "再生中";
+      await playWav(wav, signal, onEnded, playbackError);
+      if (!signal.aborted) message.value = prefix + "再生中";
     } catch {
       playbackError();
     }
   }
 
-  return { styles, active, message, connect, speak, stop };
+  return { styles, active, message, connect, speak, playFrom, stop };
 }
