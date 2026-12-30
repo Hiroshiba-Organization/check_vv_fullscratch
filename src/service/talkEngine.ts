@@ -19,13 +19,13 @@ export const talkParameters = [
 
 export type TalkAdjustments = Partial<Record<typeof talkParameters[number]["key"], number>>;
 
-function checkedAdjustments(values?: TalkAdjustments) {
+export function checkedAdjustments(values: Record<string, unknown> = {}) {
   const result: TalkAdjustments = {};
   for (const { key, label, min, max } of talkParameters) {
-    const value = values?.[key];
+    const value = values[key];
     if (value === undefined) continue;
-    if (!Number.isFinite(value) || value < min || value > max) {
-      throw new Error(label + "の値が調整範囲外です。");
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+      throw new Error(`${label}には ${min}〜${max} の範囲の数値を指定してください。`);
     }
     result[key] = value;
   }
