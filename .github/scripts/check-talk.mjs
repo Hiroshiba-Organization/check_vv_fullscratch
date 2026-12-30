@@ -39,6 +39,23 @@ test("Chrome で台本を保存し、再読み込み後に開くと空行を含�
   assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), lines);
 });
 
+async function openSaved(page, file, accept) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.keyboard.press("Control+o"),
+  ]);
+  const [dialog] = await Promise.all([
+    page.waitForEvent("dialog").then(async dialog => {
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+      return dialog;
+    }),
+    chooser.setFiles(file),
+  ]);
+  assert.equal(dialog.type(), "confirm");
+  await page.getByRole("button", { name: "編集データを開く" }).waitFor();
+}
+
 test("Chrome で行の複製を取り消してやり直し、キー操作で保存した台本を開く", async t => {
   const page = await openEditor(t);
   const rows = await enterLines(page, ["晴れ。"]);
@@ -67,27 +84,10 @@ test("Chrome で行の複製を取り消してやり直し、キー操作で保�
   const file = await download.path();
   await rows.nth(1).fill("保存後の変更");
 
-  async function openSaved(accept) {
-    const [chooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      page.keyboard.press("Control+o"),
-    ]);
-    const [dialog] = await Promise.all([
-      page.waitForEvent("dialog").then(async dialog => {
-        if (accept) await dialog.accept();
-        else await dialog.dismiss();
-        return dialog;
-      }),
-      chooser.setFiles(file),
-    ]);
-    assert.equal(dialog.type(), "confirm");
-    await page.getByRole("button", { name: "編集データを開く" }).waitFor();
-  }
-
-  await openSaved(false);
+  await openSaved(page, file, false);
   assert.deepEqual(await texts(), ["晴れ。", "保存後の変更"]);
   await rows.nth(1).focus();
-  await openSaved(true);
+  await openSaved(page, file, true);
   assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
   assert.ok(await page.getByRole("button", { name: "元に戻す" }).isDisabled());
   await rows.first().press("Control+z");
@@ -186,4 +186,63 @@ test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの�
   assert.deepEqual(waves, [morning.toString("base64"), evening.toString("base64")]);
   assert.equal(download.suggestedFilename(), "台本.wav");
   assert.deepEqual(await readFile(await download.path()), joined);
+});
+
+test("Chrome で開き直したアクセント位置を再計算し、初期化後だけ自動の位置で合成する", async t => {
+  const wav = silentWav(0.1);
+  const phrase = (accent, pitch) => ({ accent, moras: [
+    { text: "ア", vowel: "a", vowel_length: 0.1, pitch },
+    { text: "メ", consonant: "m", consonant_length: 0.06, vowel: "e", vowel_length: 0.1, pitch: 5 },
+  ] });
+  let automatic = 1;
+  const recalculated = [];
+  const synthesized = [];
+  const page = await openEditor(t, (route, { pathname, searchParams }) => {
+    const speaker = searchParams.get("speaker");
+    const original = phrase(automatic, 4);
+    if (pathname === "/accent_phrases") return route.fulfill({ json: [original] });
+    if (pathname === "/audio_query") return route.fulfill({ json: {
+      accent_phrases: [original], speedScale: 1, pitchScale: 0, intonationScale: 1, volumeScale: 1,
+      prePhonemeLength: 0.1, postPhonemeLength: 0.1, outputSamplingRate: 8000, outputStereo: false,
+    } });
+    if (pathname === "/mora_data") {
+      const phrases = route.request().postDataJSON();
+      recalculated.push([speaker, phrases]);
+      return route.fulfill({ json: [phrase(phrases[0].accent, 6)] });
+    }
+    if (pathname === "/synthesis") synthesized.push([speaker, route.request().postDataJSON().accent_phrases]);
+    return respondToTalk(route, pathname, wav);
+  });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const first = page.getByRole("radio", { name: "ア", exact: true });
+  const second = page.getByRole("radio", { name: "メ", exact: true });
+  async function writeWav() {
+    const [download] = await Promise.all([page.waitForEvent("download"), button("WAV 書き出し").click()]);
+    assert.deepEqual(await readFile(await download.path()), wav);
+  }
+
+  const rows = await enterLines(page, ["雨"]);
+  await button("エンジンに接続").click();
+  await page.getByRole("combobox", { name: "話者とスタイル" }).selectOption("7");
+  await button("アクセント句を取得").click();
+  assert.ok(await first.isChecked());
+  await first.press("ArrowRight");
+  assert.ok(await second.isChecked());
+  const [file] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+  await page.reload();
+  await rows.first().waitFor();
+  await openSaved(page, await file.path(), true);
+  await button("エンジンに接続").click();
+  assert.ok(await second.isChecked());
+  await writeWav();
+
+  // 保存時の初期位置を選び直しても、現在のエンジンの自動設定とは区別する。
+  automatic = 2;
+  await second.press("ArrowLeft");
+  assert.ok(await first.isChecked());
+  await writeWav();
+  await button("アクセントを初期化").click();
+  await writeWav();
+  assert.deepEqual(recalculated, [["7", [phrase(2, 4)]], ["7", [phrase(1, 4)]]]);
+  assert.deepEqual(synthesized, [["7", [phrase(2, 6)]], ["7", [phrase(1, 6)]], ["7", [phrase(2, 4)]]]);
 });
