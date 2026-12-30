@@ -28,3 +28,4 @@ jobs:
           pnpm typecheck
           pnpm test
           pnpm build
+          node .github/scripts/check-pages.mjs
