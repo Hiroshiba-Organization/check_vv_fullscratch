@@ -324,3 +324,52 @@ test("Chrome で .vvproj の調整値とモーラの指定を復元し、アク�
     assert.deepEqual(query.accent_phrases, [expected]);
   }
 });
+
+test("Chrome で別の行番号をドラッグしても、確定・取り消し・中止後に対象行と文字選択を保つ", async t => {
+  const page = await openEditor(t, (route, { pathname }) => respondToTalk(route, pathname));
+  const lines = ["朝", "昼", "夕暮れ"];
+  const rows = await enterLines(page, lines);
+  await page.getByRole("button", { name: "エンジンに接続" }).click();
+  const target = page.getByRole("combobox", { name: "対象行" });
+  await target.waitFor();
+  const firstHandle = page.locator("ol label").first();
+  const last = rows.nth(2);
+  await last.focus();
+  await last.evaluate(input => input.setSelectionRange(1, 3, "backward"));
+
+  async function checkSelection(order, index) {
+    assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), order);
+    assert.equal(await target.inputValue(), String(index + 1));
+    assert.ok(await rows.nth(index).evaluate(isFocused));
+    assert.deepEqual(await rows.nth(index).evaluate(input =>
+      [input.selectionStart, input.selectionEnd, input.selectionDirection]), [1, 3, "backward"]);
+  }
+
+  await firstHandle.dragTo(last);
+  await checkSelection(["昼", "夕暮れ", "朝"], 1);
+  await page.keyboard.press("Control+z");
+  await checkSelection(lines, 2);
+
+  await firstHandle.hover();
+  await page.mouse.down();
+  await last.hover();
+  await last.hover();
+  await page.locator("li.drop-after").waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await checkSelection(lines, 2);
+  await firstHandle.click();
+  assert.equal(await target.inputValue(), "1");
+  assert.ok(await rows.first().evaluate(isFocused));
+});
+
+test("Chrome で入力欄内の選択文字をドラッグすると、行順を保って文字だけ移動する", async t => {
+  const page = await openEditor(t);
+  const rows = await enterLines(page, ["ABCD", "次の行"]);
+  const input = rows.first();
+  await input.focus();
+  await input.evaluate(element => element.setSelectionRange(0, 2));
+  // 左の余白のすぐ右にある選択文字をつかみ、文末より右の空きに落とす。
+  await input.dragTo(input, { sourcePosition: { x: 14, y: 16 } });
+  assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), ["CDAB", "次の行"]);
+});

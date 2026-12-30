@@ -231,7 +231,15 @@ function onPaste(event: ClipboardEvent, index: number) {
   );
 }
 
-function moveLine(from: number, to: number) {
+function movePosition() {
+  return {
+    ...position(),
+    lineId: selectedLine.value.id,
+    row: document.activeElement === field(selected.value)?.closest("li"),
+  };
+}
+
+function moveLine(from: number, to: number, prior = movePosition()) {
   if (from === to || to < 0 || to >= lines.value.length) return;
   const index = Math.min(from, to);
   const before = lines.value.slice(index, Math.max(from, to) + 1);
@@ -239,15 +247,13 @@ function moveLine(from: number, to: number) {
   const [moved] = after.splice(from - index, 1);
   after.splice(to - index, 0, moved);
 
-  const prior = position();
-  prior.row = document.activeElement === field(prior.index)?.closest("li");
-  const selectedId = selectedLine.value.id;
-  const selectedOffset = after.findIndex(line => line.id === selectedId);
+  const selectedOffset = after.findIndex(line => line.id === prior.lineId);
   const next = selectedOffset < 0 ? prior : { ...prior, index: index + selectedOffset };
   edit({ index, lines: before, position: prior }, { index, lines: after, position: next });
 }
 
-const { startDrag, dragOver, dragLeave, dragClass, cancelDrag, dropLine } = useTalkLineDrag(moveLine);
+const { pressHandle, startDrag, startTextDrag, dragOver, dragLeave, dragClass, cancelDrag, endDrag, dropLine } =
+  useTalkLineDrag(movePosition, focusLine, moveLine);
 
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
   const next = index + 1;
@@ -393,7 +399,7 @@ function onBeforeInput(event: InputEvent, index: number) {
         :values="selectedLine.adjustments"
         @adjust="adjust"
       />
-      <ol ref="list" @dragover.prevent @drop.prevent="cancelDrag">
+      <ol ref="list" @dragover.self.prevent @drop.self.prevent="endDrag" @dragend="endDrag">
         <li
           v-for="(line, index) in lines"
           :key="line.id"
@@ -407,12 +413,15 @@ function onBeforeInput(event: InputEvent, index: number) {
           @dragleave="dragLeave(index)"
           @drop="dropLine($event, index)"
         >
+          <!-- 押下時のフォーカスを行番号で受け、ドラッグ開始前に親の行が選択されるのを防ぐ。 -->
           <Label
             :for="`line-${line.id}`"
+            tabindex="-1"
             draggable="true"
             title="ドラッグで行を移動"
+            @pointerdown="pressHandle($event, composing)"
+            @click="cancelDrag"
             @dragstart.self="startDrag($event, index, composing)"
-            @dragend="cancelDrag"
           >{{ index + 1 }}<span>行目</span></Label>
           <TalkTextInput
             :id="`line-${line.id}`"
@@ -421,6 +430,7 @@ function onBeforeInput(event: InputEvent, index: number) {
             @update:model-value="changeText(index, $event)"
             @beforeinput="onBeforeInput($event, index)"
             @paste="onPaste($event, index)"
+            @dragstart="startTextDrag"
             @compositionstart="startComposition(index)"
             @compositionend="composing = false"
             @change="composing = false"

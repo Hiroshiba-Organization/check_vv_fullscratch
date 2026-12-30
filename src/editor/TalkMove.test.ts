@@ -230,3 +230,28 @@ test("ドラッグ中に別の編集が入ったら元の行番号で移動し�
   expect(editor.emitted("edited")).toHaveLength(1);
   editor.unmount();
 });
+
+test("選択文字を同じ入力欄に戻す操作だけはブラウザーに任せる", () => {
+  const { editor, inputs, order } = setup();
+  const input = inputs()[0].element;
+  const { send, data } = drag();
+  input.focus();
+  input.setSelectionRange(0, 2);
+  data.setData("text/plain", "おは");
+  send(input, "dragstart");
+  data.dropEffect = "move";
+  expect(send(input, "dragover")).toBe(false);
+  expect(data.dropEffect).toBe("move");
+  expect(send(input, "drop")).toBe(false);
+
+  expect(send(input, "drop")).toBe(true);
+  send(input, "dragstart");
+  expect(send(inputs()[1].element, "drop")).toBe(true);
+  send(input, "dragstart");
+  send(input, "dragend");
+  expect(send(input, "dragover")).toBe(true);
+  expect(send(input, "drop")).toBe(true);
+  expect(order()).toEqual([0, 1, 2]);
+  expect(editor.emitted("edited")).toBeUndefined();
+  editor.unmount();
+});
