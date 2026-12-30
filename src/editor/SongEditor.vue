@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, reactive, ref, toRefs } from "vue";
 import { Label } from "reka-ui";
 import { createSongEngine, type SongEngine, type SongNote } from "../service/songEngine";
 import { useSongVoice } from "./useSongVoice";
+import { newSong, pitches, steps, type SongData } from "./editingData";
 
-const pitches = ["C5", "B4", "A♯4", "A4", "G♯4", "G4", "F♯4", "F4", "E4", "D♯4", "D4", "C♯4", "C4"];
-const steps = 16;
-const notes = ref<SongNote[]>([]);
+const song = defineModel<SongData>({ default: () => reactive(newSong()) });
+const { notes, tempo } = toRefs(song.value);
 const selected = ref<SongNote>();
 const message = ref("");
 
 const props = defineProps<{ engine?: SongEngine }>();
-const { styles, teacherId, voiceId, tempo, active, status, guidance, connect, sing, stop } =
-  useSongVoice(props.engine ?? createSongEngine(), notes);
+const { styles, teacherId, voiceId, missingTeacher, missingVoice, active, status, guidance, connect, sing, stop } =
+  useSongVoice(props.engine ?? createSongEngine(), song);
 
 // マス番号は表示と同じ 1 始まり。1 列につき発音できるのは 1 音だけ。
 const timeline = computed(() => {
@@ -131,12 +131,14 @@ function cellLabel(pitch: string, step: number) {
       <template v-else>
         <Label for="song-teacher">歌い方</Label>
         <select id="song-teacher" v-model="teacherId">
+          <option v-if="missingTeacher" disabled :value="teacherId">使用不可（ID {{ teacherId }}）</option>
           <option v-for="style in styles.teachers" :key="style.id" :value="style.id">
             {{ style.speakerName }}（{{ style.styleName }}）
           </option>
         </select>
         <Label for="song-voice">歌声</Label>
         <select id="song-voice" v-model="voiceId">
+          <option v-if="missingVoice" disabled :value="voiceId">使用不可（ID {{ voiceId }}）</option>
           <option v-for="style in styles.voices" :key="style.id" :value="style.id">
             {{ style.speakerName }}（{{ style.styleName }}）
           </option>
@@ -149,7 +151,7 @@ function cellLabel(pitch: string, step: number) {
       <button v-if="active" @click="stop">停止</button>
       <span aria-live="polite">{{ status || guidance }}</span>
     </section>
-    <p>クリックまたは矢印キーと Enter で音符を追加・選択します。Delete で削除できます。入力内容は保存されません。</p>
+    <p>クリックまたは矢印キーと Enter で音符を追加・選択します。Delete で削除できます。入力内容は自動保存されません。</p>
     <div class="roll">
       <table ref="roll" aria-label="ピアノロール">
         <thead>
