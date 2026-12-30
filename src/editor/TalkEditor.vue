@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onDeactivated, onUnmounted, reacti
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
-import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
+import { createTalkText, exceedsImportLimit, prepareTalkPaste, readTalkText, type TalkFileFormat } from "./talkText";
 import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 import TalkAccentPanel from "./TalkAccentPanel.vue";
@@ -141,7 +141,7 @@ async function loadText(file: File, format: TalkFileFormat) {
 }
 
 type Position = { index: number; start?: number; end?: number; direction?: "forward" | "backward" | "none" };
-type LineState = { index: number; line?: TalkLine; position: Position };
+type LineState = { index: number; lines: TalkLine[]; position: Position };
 const list = ref<HTMLOListElement>();
 let beforeInput: Position | undefined;
 
@@ -166,12 +166,9 @@ async function focusLine({ index, start, end, direction }: Position) {
   if (start !== undefined && end !== undefined) input?.setSelectionRange(start, end, direction);
 }
 
-// 一度の編集で変わるのは一行だけ。挿入前と削除後はその位置に行がない。
 function apply(from: LineState, to: LineState) {
   markEdited();
-  if (from.line && to.line) lines.value[to.index] = to.line;
-  else if (to.line) lines.value.splice(to.index, 0, to.line);
-  else lines.value.splice(to.index, 1);
+  lines.value.splice(to.index, from.lines.length, ...to.lines);
 }
 
 const { record, clear, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<LineState>((from, to) => {
@@ -182,11 +179,11 @@ const { record, clear, endGroup, canUndo, canRedo, undo, redo } = useEditHistory
 function edit(from: LineState, to: LineState, group?: string) {
   record(from, to, group);
   apply(from, to);
-  if (from.line?.id !== to.line?.id) return focusLine(to.position);
+  if (from.lines.length !== to.lines.length || from.lines[0]?.id !== to.lines[0]?.id) return focusLine(to.position);
 }
 
 function replaceLine(index: number, line: TalkLine, group?: string, prior = position(), next = prior) {
-  edit({ index, line: lines.value[index], position: prior }, { index, line, position: next }, group);
+  edit({ index, lines: [lines.value[index]], position: prior }, { index, lines: [line], position: next }, group);
 }
 
 function startComposition(index: number) {
@@ -204,11 +201,33 @@ function changeText(index: number, text: string) {
   replaceLine(index, { ...line, text, accents: undefined }, `${line.id}:text`, prior, position(index));
 }
 
+function onPaste(event: ClipboardEvent, index: number) {
+  if (composing.value || event.defaultPrevented || !event.clipboardData) return;
+  const result = prepareTalkPaste(event.clipboardData.getData("text/plain"), lines.value, index);
+  if (!result) return;
+  event.preventDefault();
+  if (result.error !== undefined) {
+    fileMessage.value = result.error;
+    return;
+  }
+  fileMessage.value = "";
+  const { pasted, replaceEmpty, start } = result;
+  const line = lines.value[index];
+  const added = pasted.map((text, offset) => replaceEmpty && offset === 0
+    ? { id: line.id, text, styleId: line.styleId, adjustments: line.adjustments }
+    : { id: nextId++, text, styleId: line.styleId });
+  const end = pasted[pasted.length - 1].length;
+  edit(
+    { index: start, lines: replaceEmpty ? [line] : [], position: position(index) },
+    { index: start, lines: added, position: { index: start + added.length - 1, start: end, end } },
+  );
+}
+
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
   const next = index + 1;
   return edit(
-    { index: next, position: position() },
-    { index: next, line: { ...content, id: nextId++ }, position: { index: next } },
+    { index: next, lines: [], position: position() },
+    { index: next, lines: [{ ...content, id: nextId++ }], position: { index: next } },
   );
 }
 
@@ -228,8 +247,8 @@ function remove(index: number) {
     next = index === lines.value.length - 1 ? position(index - 1) : { ...position(index + 1), index };
   }
   return edit(
-    { index, line: lines.value[index], position: position() },
-    { index, line, position: next },
+    { index, lines: [lines.value[index]], position: position() },
+    { index, lines: line ? [line] : [], position: next },
   );
 }
 
@@ -357,6 +376,7 @@ function onBeforeInput(event: InputEvent, index: number) {
             :model-value="line.text"
             @update:model-value="changeText(index, $event)"
             @beforeinput="onBeforeInput($event, index)"
+            @paste="onPaste($event, index)"
             @compositionstart="startComposition(index)"
             @compositionend="composing = false"
             @change="composing = false"

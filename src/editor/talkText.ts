@@ -15,6 +15,27 @@ export function exceedsImportLimit(file: Blob, lineCount: number) {
   return file.size > maxBytes || lineCount > maxLines;
 }
 
+function splitLines(text: string) {
+  // 末尾の改行を一つ除いても超過を判別できるところまで分割する。
+  return text.split(/\r\n?|\n/, maxLines + 2);
+}
+
+export function prepareTalkPaste(text: string, lines: readonly { text: string }[], index: number) {
+  const pasted = splitLines(text);
+  if (pasted.at(-1) === "") pasted.pop();
+  if (pasted.length < 2) return;
+
+  const replaceEmpty = lines[index].text === "";
+  const start = replaceEmpty ? index : index + 1;
+  const texts = lines.map(line => line.text);
+  texts.splice(start, replaceEmpty ? 1 : 0, ...pasted);
+  if (texts.length > maxLines) return { error: "貼り付け後の台本が 1000 行を超えます。" };
+  if (texts.reduce((sum, line) => sum + line.length, 0) > maxBytes || createTalkText(texts).size > maxBytes) {
+    return { error: "貼り付け後の台本が 1 MiB を超えます。" };
+  }
+  return { pasted, replaceEmpty, start };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -79,7 +100,7 @@ export async function readTalkText(file: Blob, format: TalkFileFormat = "text") 
     throw new Error("UTF-8 のファイルを選択してください。");
   }
   if (format !== "text") return projectLines(text, format === "vvproj-values");
-  const lines = text.split(/\r\n?|\n/, maxLines + 1);
+  const lines = splitLines(text);
   if (lines.length > maxLines) throw new Error("1000 行以下の台本を選択してください。");
   return lines.map(text => ({ text }));
 }

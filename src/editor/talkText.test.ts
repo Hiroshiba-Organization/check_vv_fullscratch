@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createTalkText, readTalkText } from "./talkText";
+import { createTalkText, prepareTalkPaste, readTalkText } from "./talkText";
 
 test("先頭の文字や空白、途中と末尾の空行を残して UTF-8 で往復する", async () => {
   const lines = ["\uFEFF 朝", "", "夜 🌙 ", ""];
@@ -20,6 +20,14 @@ test("不正な UTF-8、過大なファイル、行数の超過を通知する",
   await expect(readTalkText(new Blob([new Uint8Array([0xff])]))).rejects.toThrow("UTF-8");
   await expect(readTalkText(new Blob(["a".repeat(1024 * 1024 + 1)]))).rejects.toThrow("1 MiB");
   await expect(readTalkText(new Blob(["\n".repeat(1000)]))).rejects.toThrow("1000 行");
+});
+
+test("貼り付け後にちょうど 1000 行・BOM と LF 込みで 1 MiB になる台本を受け付ける", () => {
+  const text = "朝" + "a".repeat(1024 * 1024 - 3 - 999 - 3) + "\r\n".repeat(1000);
+  const empty = [{ text: "" }];
+  expect(prepareTalkPaste(text, empty, 0)?.pasted).toHaveLength(1000);
+  expect(prepareTalkPaste("a" + text, empty, 0)?.error).toContain("1 MiB");
+  expect(prepareTalkPaste(text + "\n", empty, 0)?.error).toContain("1000 行");
 });
 
 function readProject(value: unknown, format: "vvproj" | "vvproj-values" = "vvproj") {
