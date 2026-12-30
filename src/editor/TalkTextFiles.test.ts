@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { TalkEngine } from "../service/talkEngine";
 import TalkEditor from "./TalkEditor.vue";
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 function selectFile(content: Promise<ArrayBuffer>, accept = ".txt,text/plain") {
   vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
@@ -143,5 +146,79 @@ test("文章と調整値はエンジン未接続で取り込み、検証エラ�
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(lines).toEqual([{ id: 1, text: "新しい文章", adjustments: { speedScale: 2 } }]);
   expect(request).not.toHaveBeenCalled();
+  editor.unmount();
+});
+
+const voiceImport = ".vvproj から文章・調整値・話者を取り込み";
+
+test("話者の取り込みはフラグが有効で接続済みの場合だけ選べ、従来の取り込みでは問い合わせない", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json([{ name: "甲", styles: [{ id: 0, name: "通常" }] }]));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  for (const enabled of [false, true]) {
+    vi.stubEnv("VITE_ENABLE_VVPROJ_VOICE", String(enabled));
+    const editor = mount(TalkEditor);
+    const button = (label: string) => editor.findAll("button").find(item => item.text() === label);
+    expect(button(voiceImport)).toBeUndefined();
+    await button("エンジンに接続")!.trigger("click");
+    await flushPromises();
+    expect(!!button(voiceImport)).toBe(enabled);
+    request.mockClear();
+    for (const label of projectImports) {
+      selectFile(Promise.resolve(project), ".vvproj");
+      await button(label)!.trigger("click");
+      await flushPromises();
+    }
+    expect(request).not.toHaveBeenCalled();
+    editor.unmount();
+  }
+});
+
+test("照合中の編集と確認の取り消し、接続失敗、別の話者で台本と履歴を保つ", async () => {
+  vi.stubEnv("VITE_ENABLE_VVPROJ_VOICE", "true");
+  const engineId = "074fc39e-678b-4c13-8916-ffca8d505d1d";
+  const speakerId = "b1fccca6-87e6-424a-a658-2a2d4f15303e";
+  const styles = [{ id: 0, speakerName: "甲", speakerUuid: speakerId, styleName: "通常" }];
+  const catalog = { engineId, styles };
+  let finish!: (data: typeof catalog) => void;
+  const getVoiceCatalog = vi.fn<NonNullable<TalkEngine["getVoiceCatalog"]>>()
+    .mockImplementationOnce(() => new Promise<typeof catalog>(resolve => { finish = resolve; }))
+    .mockRejectedValueOnce(new Error("接続失敗"))
+    .mockResolvedValue(catalog);
+  const engine = {
+    getVoiceCatalog, listStyles: async () => styles,
+    synthesize: vi.fn<TalkEngine["synthesize"]>(), connectWaves: vi.fn<TalkEngine["connectWaves"]>(),
+  };
+  const editor = mount(TalkEditor, { props: { engine } });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const click = async (label: string) => {
+    await editor.findAll("button").find(button => button.text() === label)!.trigger("click");
+    await flushPromises();
+  };
+  async function load(id = speakerId) {
+    const a = { text: "別の台本", voice: { engineId, speakerId, styleId: 0 } };
+    const b = { ...a, voice: { ...a.voice, speakerId: id } };
+    const data = { audioKeys: ["a", "b"], audioItems: { a, b } };
+    selectFile(Promise.resolve(new TextEncoder().encode(JSON.stringify(data)).buffer), ".vvproj");
+    await click(voiceImport);
+  }
+  await click("エンジンに接続");
+  const input = editor.get<HTMLInputElement>("ol input");
+  await load();
+  await input.setValue("編集中");
+  expect(getVoiceCatalog.mock.calls[0][0]?.aborted).toBe(true);
+  finish(catalog);
+  await flushPromises();
+  expect(editor.get('[role="alert"]').text()).toContain("編集");
+  await load();
+  expect(editor.get('[role="alert"]').text()).toMatch(/エンジン.*確認/);
+  await load(engineId);
+  expect(editor.get('[role="alert"]').text()).toMatch(/2 行目.*選び直し/);
+  expect(confirm).not.toHaveBeenCalled();
+  await load();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(editor.findAll<HTMLInputElement>("ol input").map(line => line.element.value)).toEqual(["編集中"]);
+  await click("元に戻す");
+  expect(input.element.value).toBe("");
   editor.unmount();
 });

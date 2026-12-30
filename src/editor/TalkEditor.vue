@@ -16,8 +16,9 @@ import { newLines, type TalkLine } from "./editingData";
 
 const props = defineProps<{ engine?: TalkEngine }>();
 const emit = defineEmits<{ edited: [] }>();
-const { styles, active, playing, message, connect, getAccents, speak, playFrom, exportAll, stop } =
-  useTalkVoice(props.engine ?? createTalkEngine());
+const engine = props.engine ?? createTalkEngine();
+const getVoiceCatalog = import.meta.env.VITE_ENABLE_VVPROJ_VOICE === "true" ? engine.getVoiceCatalog?.bind(engine) : undefined;
+const { styles, active, playing, message, connect, getAccents, speak, playFrom, exportAll, stop } = useTalkVoice(engine);
 
 const lines = defineModel<TalkLine[]>({ default: () => reactive(newLines()) });
 let nextId = lines.value.length;
@@ -91,17 +92,23 @@ function adjustAccents(accents?: TalkLine["accents"], group?: string) {
 const reading = ref<TalkFileFormat>();
 const fileMessage = ref("");
 let editRevision = 0;
+let voiceRequest: AbortController | undefined;
+
+function invalidateRead() {
+  editRevision++;
+  voiceRequest?.abort();
+}
 
 function markEdited() {
   cancelDrag();
-  editRevision++;
+  invalidateRead();
   beforeInput = undefined;
   emit("edited");
   stop();
 }
 
 // 編集データ全体を開いた後に、古い台本の読み込み結果を反映しない。
-onBeforeUnmount(() => { editRevision++; });
+onBeforeUnmount(invalidateRead);
 
 function saveText() {
   const file = createTalkText(lines.value.map(line => line.text));
@@ -124,10 +131,16 @@ function chooseText(format: TalkFileFormat) {
 
 async function loadText(file: File, format: TalkFileFormat) {
   const revision = editRevision;
+  const request = format === "vvproj-voice" ? new AbortController() : undefined;
+  voiceRequest = request;
   reading.value = format;
   fileMessage.value = "";
   try {
-    const imported = await readTalkText(file, format);
+    const imported = await readTalkText(file, format, request && getVoiceCatalog ? {
+      connected: styles.value, load: () => getVoiceCatalog(request.signal),
+    } : undefined);
+    voiceRequest = undefined;
+    if (request?.signal.aborted) return;
     if (revision !== editRevision) {
       fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
       return;
@@ -143,6 +156,9 @@ async function loadText(file: File, format: TalkFileFormat) {
   } catch (error) {
     fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
   } finally {
+    if (request?.signal.aborted) fileMessage.value = "編集または画面の切り替えにより、取り込みを中止しました。";
+    voiceRequest?.abort();
+    voiceRequest = undefined;
     reading.value = undefined;
   }
 }
@@ -307,6 +323,7 @@ onUnmounted(rowShortcuts.registerAll([
 ]));
 
 onDeactivated(() => {
+  voiceRequest?.abort();
   beforeInput = undefined;
   endGroup();
 });
@@ -350,6 +367,12 @@ function onBeforeInput(event: InputEvent, index: number) {
         <button :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj-values')">
           {{ reading === "vvproj-values" ? "取り込み中…" : ".vvproj から文章と調整値を取り込み" }}
         </button>
+        <button
+          v-if="getVoiceCatalog && styles.length"
+          :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj-voice')"
+        >
+          {{ reading === "vvproj-voice" ? "取り込み中…" : ".vvproj から文章・調整値・話者を取り込み" }}
+        </button>
       </div>
     </header>
     <section class="voice" aria-label="トークの音声">
@@ -389,7 +412,10 @@ function onBeforeInput(event: InputEvent, index: number) {
     />
     <p>
       Enter で次の行を追加できます。行番号のドラッグか Alt＋↑／↓ で並べ替えられます。入力内容は自動保存されません。
-      <span id="project-scope">.vvproj から話者・アクセント・モーラの調整・ソングは取り込みません。</span>
+      <span v-if="getVoiceCatalog && styles.length" id="project-scope">
+        話者を含める場合は全行の配役を接続先と照合します。アクセント・モーラの調整・ソングは取り込みません。
+      </span>
+      <span v-else id="project-scope">.vvproj から話者・アクセント・モーラの調整・ソングは取り込みません。</span>
     </p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
     <div :class="{ connected: styles.length }">
