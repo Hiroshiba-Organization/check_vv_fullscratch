@@ -9,7 +9,8 @@ import TalkParameterPanel from "./TalkParameterPanel.vue";
 import { useTalkVoice } from "./useTalkVoice";
 
 const props = defineProps<{ engine?: TalkEngine }>();
-const { styles, active, message, connect, speak, playFrom, stop } = useTalkVoice(props.engine ?? createTalkEngine());
+const { styles, active, message, connect, speak, playFrom, exportAll, stop } =
+  useTalkVoice(props.engine ?? createTalkEngine());
 
 type Line = { id: number; text: string; styleId?: number; adjustments?: TalkAdjustments };
 let nextId = 1;
@@ -39,6 +40,7 @@ const targetNumber = computed({
 const canSpeak = computed(() => !active.value && !!selectedLine.value.text.trim());
 const canPlayFrom = computed(() => !active.value &&
   lines.value.some((line, index) => index >= selected.value && line.text.trim()));
+const canExportAll = computed(() => !active.value && lines.value.some(line => line.text.trim()));
 
 function synthesize(download: boolean) {
   const filename = download ? `${selected.value + 1}行目.wav` : undefined;
@@ -174,6 +176,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
         <button :disabled="!canSpeak" @click="synthesize(false)">再生</button>
         <button :disabled="!canPlayFrom" @click="playFrom(lines, selected)">連続再生</button>
         <button :disabled="!canSpeak" @click="synthesize(true)">WAV 書き出し</button>
+        <button :disabled="!canExportAll" @click="exportAll(lines)">全行を WAV に書き出す</button>
       </template>
       <button v-if="active" @click="stop">停止</button>
       <span role="status">{{ message }}</span>

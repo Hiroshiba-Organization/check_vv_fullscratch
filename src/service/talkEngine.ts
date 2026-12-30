@@ -37,6 +37,16 @@ async function readQuery(response: Response, changes: TalkAdjustments) {
   return Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
 }
 
+function encodeBase64(bytes: Uint8Array) {
+  // 引数の上限を避け、Base64 のパディングが末尾だけに付くよう 3 の倍数で区切る。
+  const chunkSize = 3 * 8192;
+  let result = "";
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    result += btoa(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
+  }
+  return result;
+}
+
 export function createTalkEngine(request: typeof fetch = fetch) {
   const send = createEngineRequest(request);
   return {
@@ -58,6 +68,19 @@ export function createTalkEngine(request: typeof fetch = fetch) {
         response => readQuery(response, changes));
       return send(`/synthesis?speaker=${speaker}`, {
         method: "POST", signal, headers: { "Content-Type": "application/json" }, body,
+      }, readWav);
+    },
+
+    async connectWaves(waves: readonly Blob[], signal?: AbortSignal) {
+      const encoded: string[] = [];
+      for (const wave of waves) {
+        signal?.throwIfAborted();
+        const bytes = new Uint8Array(await wave.arrayBuffer());
+        signal?.throwIfAborted();
+        encoded.push(encodeBase64(bytes));
+      }
+      return send("/connect_waves", {
+        method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(encoded),
       }, readWav);
     },
   };

@@ -86,6 +86,7 @@ test("取り込みを承諾したときだけ音声を止め、文章だけを�
       { id: 0, speakerName: "甲", styleName: "通常" }, { id: 2, speakerName: "乙", styleName: "通常" },
     ]),
     synthesize: vi.fn<TalkEngine["synthesize"]>().mockImplementation(() => new Promise<Blob>(() => {})),
+    connectWaves: vi.fn<TalkEngine["connectWaves"]>(),
   };
   const editor = mount(TalkEditor, { props: { engine } });
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
