@@ -19,7 +19,9 @@ const engines = createEngineServices(props.engineFactories);
 const songEnabled = import.meta.env.VITE_ENABLE_SONG === "true";
 const shortcutSettingsEnabled = import.meta.env.VITE_ENABLE_SHORTCUT_SETTINGS === "true";
 const showSong = ref(false);
-const project = ref({ lines: newLines(), song: newSong() });
+const target = songEnabled ? "トークとソングの両方" : "トーク";
+const emptyProject = () => ({ lines: newLines(), song: newSong() });
+const project = ref(emptyProject());
 const projectKey = ref(0);
 const reading = ref(false);
 const message = ref("");
@@ -36,6 +38,20 @@ function checkSongImport(song: SongData) {
   createProject(project.value.lines, song);
 }
 
+function replaceProject(data: ReturnType<typeof emptyProject>) {
+  // 非表示の画面も含めて、履歴・再生・接続や選択位置を持ち越さない。
+  project.value = data;
+  projectKey.value++;
+  message.value = "";
+}
+
+function startNew() {
+  if (reading.value) return;
+  if (window.confirm(`新しい編集データを作成しますか？\n${target}の未保存の内容と編集履歴が失われます。`)) {
+    replaceProject(emptyProject());
+  }
+}
+
 function save() {
   message.value = "";
   try {
@@ -46,12 +62,13 @@ function save() {
 }
 
 function choose() {
+  const key = projectKey.value;
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) open(file);
+    if (file && key === projectKey.value) open(file);
   };
   input.click();
 }
@@ -66,11 +83,8 @@ async function open(file: File) {
       message.value = "読み込み中に編集されたため、編集データの置き換えを中止しました。";
       return;
     }
-    const target = songEnabled ? "トークとソングの両方" : "トーク";
     if (!window.confirm(`現在の${target}を選択した編集データで置き換えますか？`)) return;
-    // 非表示の画面も含めて、再生・接続や選択位置を持ち越さない。
-    project.value = data;
-    projectKey.value++;
+    replaceProject(data);
   } catch (error) {
     message.value = error instanceof Error ? error.message : "編集データを読み込めませんでした。";
   } finally {
@@ -116,6 +130,7 @@ onUnmounted(() => {
       <button :aria-pressed="showSong" @click="showSong = true">ソング</button>
     </nav>
     <div role="group" aria-label="編集データ（JSON）">
+      <button :disabled="reading" @click="startNew">新規作成</button>
       <button :disabled="reading" @click="choose">{{ reading ? "読み込み中…" : "編集データを開く" }}</button>
       <button @click="save">編集データを保存</button>
       <ShortcutSettings

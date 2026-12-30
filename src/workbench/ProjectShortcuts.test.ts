@@ -187,6 +187,22 @@ async function settings(app: ReturnType<typeof setup>["app"]) {
   return { trigger, dialog, save, open, click };
 }
 
+test("新規作成しても設定したキーで新しい台本を保存できる", async () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+  localStorage.setItem(storageKey, JSON.stringify({ save: "F2", open: "F9" }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { app } = setup();
+  await app.get("ol input").setValue("前の台本");
+  await app.findAll("button").find(button => button.text() === "新規作成")!.trigger("click");
+  const line = app.get<HTMLInputElement>("ol input");
+  expect(line.element.value).toBe("");
+  await line.setValue("次の台本");
+  expect(press(line.element, "F2")).toBe(true);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ save: "F2", open: "F9" });
+  app.unmount();
+});
+
 test("通常起動では設定も保存先へのアクセスもなく、既定のキーで保存する", () => {
   vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", undefined);
   const storage = vi.spyOn(window, "localStorage", "get");
