@@ -354,3 +354,79 @@ test("Chrome で小節をまたぐ音符の途中から歌詞を編集し、復�
     ["/frame_synthesis", "3", frameQuery],
   ]);
 });
+
+test("Chrome で .vvproj のトラックを選び、取り消しと再読込の後も台本と音符を保つ", async t => {
+  const { page, button, enginePaths } = await openWorkbench(t);
+  const text = page.getByRole("textbox", { name: /^1\s*行目$/ });
+  await text.fill("残す台本");
+  await button("ソング").click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button(".vvproj からソングを取り込み").click(),
+  ]);
+  await chooser.setFiles({
+    name: "トラック.vvproj", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ song: {
+      tpqn: 480, tempos: [{ position: 0, bpm: 90 }],
+      timeSignatures: [{ measureNumber: 1, beats: 4, beatType: 4 }],
+      tracks: {
+        high: {
+          name: "高音", singer: { styleId: 9, engineId: "元のエンジン" },
+          notes: [{ id: "n", noteNumber: 96, position: 2400, duration: 240, lyric: "あ" }],
+        },
+        empty: { name: "空", notes: [] },
+      },
+      trackOrder: ["empty", "high"],
+    } })),
+  });
+  const track = page.getByRole("combobox", { name: "トラック" });
+  await track.waitFor();
+  assert.deepEqual(await track.locator("option").evaluateAll(items => items.map(item => item.label)), ["1. 空（0 音）", "2. 高音（1 音）"]);
+  await track.selectOption({ label: "2. 高音（1 音）" });
+  async function confirmImport(accept) {
+    await Promise.all([
+      page.waitForEvent("dialog").then(async dialog => {
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        assert.match(dialog.message(), /ソング.*2 番目.*90 BPM.*トーク/);
+      }),
+      button("選んだトラックを取り込む").click(),
+    ]);
+  }
+  // エンジンに接続せず、画面で選んだ内容が保存データに反映されるところまで検査する。
+  async function saveSong() {
+    const [download] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+    const file = await download.path();
+    const { song } = JSON.parse(await readFile(file, "utf8"));
+    return { file, song };
+  }
+  const note = button("C7・21マス目・21マス目から2マス・あ");
+  await confirmImport(false);
+  assert.equal((await saveSong()).song, undefined, "確認を取り消したので楽譜は初期状態");
+  await confirmImport(true);
+  await note.waitFor();
+  const expected = {
+    tempo: 90, measures: 2, pitchRange: { low: 4, high: 7 },
+    notes: [{ pitch: "C7", start: 21, length: 2, lyric: "あ" }],
+  };
+  assert.deepEqual((await saveSong()).song, expected);
+  await button("元に戻す").click();
+  assert.equal((await saveSong()).song, undefined, "取り込みを元に戻すとテンポも初期状態");
+  assert.ok(await button("次の小節").isDisabled());
+  await button("やり直す").click();
+  await note.waitFor();
+
+  const { file, song } = await saveSong();
+  assert.deepEqual(song, expected);
+  await page.reload();
+  await openProject(page, button, file);
+  assert.equal(await text.inputValue(), "残す台本");
+  await button("ソング").click();
+  await button("次の小節").click();
+  await button("高い音域へ").click();
+  await button("高い音域へ").click();
+  await note.click();
+  assert.equal(await page.getByRole("textbox", { name: "歌詞" }).inputValue(), "あ");
+  assert.deepEqual((await saveSong()).song, expected);
+  assert.deepEqual(enginePaths, []);
+});
