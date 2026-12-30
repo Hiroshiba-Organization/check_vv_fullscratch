@@ -4,7 +4,7 @@ import { env, argv } from "node:process";
 import { pathToFileURL } from "node:url";
 
 const repo = "Hiroshiba-Organization/check_vv_fullscratch";
-const protectedPath = /^(?:\.github\/|\.compound-engineering\/|compound\.yaml$|HUMAN-MESSAGE\.md$)|(?:^|\/)AGENTS\.md$/i;
+const protectedPath = /^(?:\.github\/|\.compound-engineering\/|compound\.yaml$|HUMAN-MESSAGE\.md$)/i;
 
 export function reason(pr, files, run, review) {
   if (!pr || pr.state !== "OPEN" || pr.isDraft || pr.isInMergeQueue ||

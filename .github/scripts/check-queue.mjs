@@ -28,9 +28,21 @@ test("対象外の投稿者、fork、競合、下書き、投入済み、Issue �
     { closingIssuesReferences: { nodes: [] } }, { changedFiles: 2 },
   ]) assert.ok(reason({ ...pr, ...patch }, files, run, review));
 });
+test("各階層の AGENTS.md にも通常の投入条件を適用する", () => {
+  for (const filename of ["AGENTS.md", "src/editor/AGENTS.md"]) {
+    const changes = [{ filename }];
+    assert.equal(reason(pr, changes, run, review), undefined);
+    assert.ok(reason(pr, changes, { ...run, conclusion: "failure" }, review));
+    assert.ok(reason(pr, changes, run, undefined));
+    assert.ok(reason(pr, changes, run, { ...review, state: "failure" }));
+    assert.ok(reason({ ...pr, changedFiles: 2 },
+      [...changes, { filename: "HUMAN-MESSAGE.md" }], run, review));
+    assert.ok(reason(pr, [{ filename, status: "renamed", previous_filename: ".github/queue.md" }], run, review));
+  }
+});
 test("保護ファイルは移動元も確認する", () => {
   for (const filename of [".github/workflows/a.yml", ".compound-engineering/config.yaml",
-    "compound.yaml", "HUMAN-MESSAGE.md", "a/AGENTS.md"]) {
+    "compound.yaml", "HUMAN-MESSAGE.md", ".github/AGENTS.md", ".compound-engineering/AGENTS.md"]) {
     assert.ok(reason(pr, [{ filename }], run, review));
     assert.ok(reason(pr, [{ ...files[0], status: "renamed", previous_filename: filename }], run, review));
   }
