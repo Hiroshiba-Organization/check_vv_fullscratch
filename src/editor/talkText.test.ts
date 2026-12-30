@@ -91,3 +91,48 @@ test("調整値も取り込むときだけ不正な行と項目を知らせる",
     await expect(readProject(talk)).resolves.toEqual([{ text: "朝" }, { text: "夜" }]);
   }
 });
+
+const engineId = "074fc39e-678b-4c13-8916-ffca8d505d1d";
+const speakerId = "b1fccca6-87e6-424a-a658-2a2d4f15303e";
+const other = "ead8d9c6-6e26-469a-82cb-9814445a4f13";
+const voice = { engineId, speakerId, styleId: 0 };
+const first = { id: 0, speakerName: "甲", speakerUuid: speakerId, styleName: "通常" };
+const second = { ...first, id: 2, speakerName: "乙", speakerUuid: other };
+
+function voiceFile(secondVoice: unknown, query?: unknown) {
+  return new Blob([JSON.stringify({
+    audioKeys: ["a", "b"], audioItems: { a: { text: "朝", voice }, b: { text: "", voice: secondVoice, query } },
+  })]);
+}
+
+test("話者を引き継ぐ場合は空行でも識別子を省略せず、数値の ID だけで照合しない", async () => {
+  const styles = [first, second];
+  const voices = { connected: styles, load: async () => ({ engineId, styles }) };
+  for (const invalid of [
+    undefined, null, {}, { styleId: 0 }, { ...voice, engineId: other }, { ...voice, speakerId: other },
+    { ...voice, styleId: 2 }, { ...voice, styleId: 8 }, { ...voice, styleId: "0" }, { ...voice, styleId: null },
+  ]) {
+    await expect(readTalkText(voiceFile(invalid), "vvproj-voice", voices)).rejects.toThrow(/2 行目.*選び直し/);
+  }
+  await expect(readTalkText(voiceFile(voice, { speedScale: 3 }), "vvproj-voice", voices))
+    .rejects.toThrow("2 行目の話速");
+  await expect(readTalkText(voiceFile(voice), "vvproj-voice")).rejects.toThrow("接続");
+  await expect(readTalkText(voiceFile(voice, { volumeScale: 0 }), "vvproj-voice", voices))
+    .resolves.toEqual([{ text: "朝", styleId: 0 }, { text: "", styleId: 0, adjustments: { volumeScale: 0 } }]);
+});
+
+test("接続時と取り込み時のどちらかで識別できないスタイルは、同じ話者の重複でも拒否する", async () => {
+  const file = voiceFile({ engineId, speakerId: other, styleId: 2 });
+  const styles = [first, second];
+  for (const invalid of [
+    [first], [...styles, second], [...styles, { ...first, id: 2 }],
+    [first, { ...second, speakerUuid: speakerId }], [first, { ...second, speakerUuid: undefined }],
+  ]) {
+    for (const [connected, current] of [[styles, invalid], [invalid, styles]]) {
+      const voices = { connected, load: async () => ({ engineId, styles: current }) };
+      await expect(readTalkText(file, "vvproj-voice", voices)).rejects.toThrow(/2 行目.*確認/);
+    }
+  }
+  const missing = { connected: styles, load: async () => ({ styles }) };
+  await expect(readTalkText(file, "vvproj-voice", missing)).rejects.toThrow(/1 行目.*確認/);
+});

@@ -13,13 +13,14 @@ export function invalidResponse() {
 export async function readStyles(response: Response) {
   const speakers: unknown = await response.json();
   if (!Array.isArray(speakers)) throw invalidResponse();
-  const result: { type: unknown; style: EngineStyle }[] = [];
+  const result: { type: unknown; style: EngineStyle; speakerUuid?: string }[] = [];
   for (const speaker of speakers) {
     if (typeof speaker?.name !== "string" || !Array.isArray(speaker.styles)) throw invalidResponse();
     for (const style of speaker.styles) {
       if (typeof style?.name !== "string" || !isStyleId(style.id)) throw invalidResponse();
       result.push({
         type: style.type,
+        speakerUuid: typeof speaker.speaker_uuid === "string" ? speaker.speaker_uuid : undefined,
         style: { speakerName: speaker.name, styleName: style.name, id: style.id },
       });
     }

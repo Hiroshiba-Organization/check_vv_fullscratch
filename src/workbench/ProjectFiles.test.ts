@@ -381,6 +381,55 @@ test("フォーカスが外れた後は最後に操作したワークベンチ�
   first.unmount();
 });
 
+test("配役付きで取り込んだ同じ文章と空行は、声の指定を ID だけで保存し、行ごとの声で合成する", async () => {
+  vi.stubEnv("VITE_ENABLE_VVPROJ_VOICE", "true");
+  const { app, click, open, save, request } = setup(false);
+  const engineId = "074fc39e-678b-4c13-8916-ffca8d505d1d";
+  const first = { engineId, speakerId: "b1fccca6-87e6-424a-a658-2a2d4f15303e", styleId: 0 };
+  const second = { engineId, speakerId: "ead8d9c6-6e26-469a-82cb-9814445a4f13", styleId: 2 };
+  request.mockImplementation(async url => {
+    if (url.endsWith("/engine_manifest")) return Response.json({ uuid: engineId });
+    if (url.endsWith("/speakers")) return Response.json([
+      { name: "甲", speaker_uuid: first.speakerId, styles: [{ id: 0, name: "通常" }] },
+      { name: "乙", speaker_uuid: second.speakerId, styles: [{ id: 2, name: "軽快", type: "streaming_talk" }] },
+    ]);
+    if (url.includes("/audio_query?")) return Response.json({
+      accent_phrases: [], speedScale: 1, pitchScale: 0, intonationScale: 1, volumeScale: 1,
+      prePhonemeLength: 0.1, postPhonemeLength: 0.1, outputSamplingRate: 24000, outputStereo: false,
+    });
+    return new Promise<Response>(() => {});
+  });
+  await click("エンジンに接続");
+  const audioItems = {
+    a: { text: "朝", voice: first },
+    b: { text: "朝", voice: second, query: { speedScale: 1.3, accentPhrases: [] } },
+    c: { text: "", voice: first },
+  };
+  const file = raw({ talk: { audioKeys: ["b", "c", "a"], audioItems } });
+  await open(file, ".vvproj から文章・調整値・話者を取り込み");
+  expect(app.get<HTMLSelectElement>(style).element.value).toBe("2");
+  const saved = await save();
+  expect(JSON.parse(new TextDecoder().decode(saved))).toEqual({
+    format: project.format, version: 1,
+    talk: [{ text: "朝", styleId: 2, adjustments: { speedScale: 1.3 } }, { text: "", styleId: 0 }, { text: "朝", styleId: 0 }],
+  });
+  const origin = "http://127.0.0.1:50021";
+  expect(request.mock.calls.map(([url, options]) => [url, options?.method, options?.body])).toEqual([
+    [origin + "/speakers", "GET", undefined], [origin + "/engine_manifest", "GET", undefined],
+    [origin + "/speakers", "GET", undefined],
+  ]);
+  await open(saved);
+  await click("エンジンに接続");
+  for (const [line, id, speed] of [[1, 2, 1.3], [3, 0, 1]]) {
+    await app.get("#talk-target").setValue(String(line));
+    await click("再生");
+    const [url, options] = request.mock.calls.at(-1)!;
+    expect(url).toBe(origin + "/synthesis?speaker=" + id);
+    expect(JSON.parse(String(options?.body)).speedScale).toBe(speed);
+  }
+  app.unmount();
+});
+
 const chooseSong = ".vvproj からソングを取り込み";
 const importTrack = "選んだトラックを取り込む";
 function songFile(lyric: string | null = null) {

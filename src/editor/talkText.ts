@@ -1,10 +1,12 @@
-import { checkedAdjustments } from "../service/talkEngine";
+import { isStyleId } from "../service/engineRequest";
+import { checkedAdjustments, type TalkStyle, type TalkVoiceCatalog } from "../service/talkEngine";
 import { isRecord, readUtf8, readVvproj } from "./readFile";
 
 const maxBytes = 1024 * 1024;
 const maxLines = 1000;
 
-export type TalkFileFormat = "text" | "vvproj" | "vvproj-values";
+export type TalkFileFormat = "text" | "vvproj" | "vvproj-values" | "vvproj-voice";
+type VoiceImport = { connected: readonly TalkStyle[]; load: () => Promise<TalkVoiceCatalog> };
 
 export function createTalkText(lines: string[]) {
   // 先頭の文字が U+FEFF でも、読み込み時に本文を失わないよう BOM を付ける。
@@ -36,7 +38,42 @@ export function prepareTalkPaste(text: string, lines: readonly { text: string }[
   return { pasted, replaceEmpty, start };
 }
 
-function projectLines(project: unknown, withAdjustments: boolean) {
+function uuid(value: unknown) {
+  if (typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value)) {
+    return value.toLowerCase();
+  }
+}
+
+function speakerByStyle(styles: readonly TalkStyle[]) {
+  // 合成と保存には ID しか渡せないため、同じ ID が複数あればどの話者にも割り当てない。
+  const speakers = new Map<number, string | undefined>();
+  for (const { id, speakerUuid } of styles) {
+    speakers.set(id, speakers.has(id) ? undefined : uuid(speakerUuid));
+  }
+  return speakers;
+}
+
+async function voiceMatcher(voices?: VoiceImport) {
+  if (!voices?.connected.length) throw new Error("トークのエンジンに接続してください。");
+  const catalog = await voices.load().catch(cause => {
+    throw new Error("話者情報を取得できません。エンジンの起動と接続設定を確認して再度お試しください。", { cause });
+  });
+  const engine = uuid(catalog.engineId);
+  const connected = speakerByStyle(voices.connected);
+  const current = speakerByStyle(catalog.styles);
+  return (voice: unknown, row: number) => {
+    const { engineId, speakerId, styleId }: Record<string, unknown> = isRecord(voice) ? voice : {};
+    const speaker = uuid(speakerId);
+    if (!engine || uuid(engineId) !== engine || !speaker || !isStyleId(styleId) ||
+        connected.get(styleId) !== speaker || current.get(styleId) !== speaker) {
+      throw new Error(`トークの ${row} 行目のエンジン・話者・スタイルを一意に照合できません。` +
+        "元のエンジンと配役を確認するか、「文章と調整値を取り込み」で話者を選び直してください。");
+    }
+    return styleId;
+  };
+}
+
+function projectLines(project: unknown, withAdjustments: boolean, matchVoice?: (voice: unknown, row: number) => number) {
   // 旧形式ではトークの項目がルートにある。
   const talk = isRecord(project) && "talk" in project ? project.talk : project;
   const { audioKeys, audioItems }: Record<string, unknown> = isRecord(talk) ? talk : {};
@@ -60,12 +97,13 @@ function projectLines(project: unknown, withAdjustments: boolean) {
     }
     bytes += encoder.encode(text).byteLength;
     if (bytes > maxBytes) throw new Error("取り込む文章が 1 MiB を超えています。");
+    const line = matchVoice ? { text, styleId: matchVoice(item.voice, index + 1) } : { text };
     const query = item.query;
-    if (!withAdjustments || query === undefined) return { text };
+    if (!withAdjustments || query === undefined) return line;
     if (!isRecord(query)) throw new Error(`トークの ${index + 1} 行目の調整値の形式を確認してください。`);
     try {
       const adjustments = checkedAdjustments(query);
-      return Object.keys(adjustments).length ? { text, adjustments } : { text };
+      return Object.keys(adjustments).length ? { ...line, adjustments } : line;
     } catch (error) {
       if (error instanceof Error) throw new Error(`トークの ${index + 1} 行目の${error.message}`, { cause: error });
       throw error;
@@ -73,8 +111,12 @@ function projectLines(project: unknown, withAdjustments: boolean) {
   });
 }
 
-export async function readTalkText(file: Blob, format: TalkFileFormat = "text") {
-  if (format !== "text") return projectLines(await readVvproj(file), format === "vvproj-values");
+export async function readTalkText(file: Blob, format: TalkFileFormat = "text", voices?: VoiceImport) {
+  if (format !== "text") {
+    const project = await readVvproj(file);
+    const matchVoice = format === "vvproj-voice" ? await voiceMatcher(voices) : undefined;
+    return projectLines(project, format !== "vvproj", matchVoice);
+  }
   if (file.size > maxBytes) throw new Error("1 MiB 以下の台本を選択してください。");
   const lines = splitLines(await readUtf8(file));
   if (lines.length > maxLines) throw new Error("1000 行以下の台本を選択してください。");
