@@ -193,22 +193,49 @@ test.each(["テキスト読み込み", "編集データを開く"])("%s 中に�
   app.unmount();
 });
 
-test("ソングではトークの履歴に触れず、切り替えて戻ると直前の編集を取り消せる", async () => {
+test("ソングとトークの履歴を別々に保ち、画面を切り替えて戻ってからやり直せる", async () => {
   const { app, click } = setup();
   await app.get("ol input").setValue("元の文章");
   await click("ソング");
   await app.get("td button").trigger("click");
   const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
   app.get(".properties input").element.dispatchEvent(event);
-  expect(event.defaultPrevented).toBe(false);
+  expect(event.defaultPrevented).toBe(true);
+  await flushPromises();
+  expect(app.find("td button.note").exists()).toBe(false);
   await click("トーク");
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("元の文章");
   await click("元に戻す");
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  await click("ソング");
+  await click("やり直す");
+  expect(app.findAll("td button.note")).toHaveLength(1);
   app.unmount();
 });
 
-test.each(["Win32", "MacIntel"])("%s の上部ボタンでトーク表示中だけ取り消しとやり直しを扱う", async platform => {
+test("ソングを元に戻すと読み込みを中止し、編集データを開き直すと非表示のソングも履歴を破棄する", async () => {
+  const { app, click, button, open, confirm } = setup();
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  await app.get(".properties input").setValue("い");
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }));
+  await click("元に戻す");
+  finish(raw(project));
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(app.get('[role="alert"]').text()).toContain("編集");
+  expect(app.get<HTMLInputElement>(".properties input").element.value).toBe("");
+  await click("トーク");
+  await open(raw(project));
+  await click("ソング");
+  expect(app.get("td button.note").text()).toBe("あ");
+  expect(button("元に戻す").element.disabled).toBe(true);
+  expect(button("やり直す").element.disabled).toBe(true);
+  app.unmount();
+});
+
+test.each(["Win32", "MacIntel"])("%s の上部ボタンで表示中の画面だけを元に戻し、やり直す", async platform => {
   vi.stubEnv("VITE_ENABLE_SONG", "true");
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   const app = mount(EditorWorkbench, { attachTo: document.body });
@@ -227,8 +254,11 @@ test.each(["Win32", "MacIntel"])("%s の上部ボタンでトーク表示中だ�
   }
   await app.get("ol input").setValue("入力した台本");
   await song.trigger("click");
-  expect(await press(song.element)).toBe(false);
-  expect(await press(save.element)).toBe(false);
+  await app.get("td button").trigger("click");
+  expect(await press(song.element)).toBe(true);
+  expect(app.find("td button.note").exists()).toBe(false);
+  expect(await press(save.element, true)).toBe(true);
+  expect(app.findAll("td button.note")).toHaveLength(1);
   await talk.trigger("click");
   expect(text()).toBe("入力した台本");
   expect(await press(talk.element)).toBe(true);

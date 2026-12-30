@@ -45,7 +45,7 @@ function setup() {
     render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
   });
   async function click(name: string) {
-    const button = editor.findAll("section button").find(b => b.text() === name);
+    const button = editor.findAll("section button, header button").find(b => b.text() === name);
     if (!button) throw new Error(name);
     await button.trigger("click");
     await flushPromises();
@@ -105,16 +105,49 @@ test("移動できないときは再生を続け、移動できたら停止し�
   editor.unmount();
 });
 
-test.each(["停止", "歌詞", "削除", "移動", "歌声", "テンポ", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
+test("歌い方・歌声・テンポを元に戻すと再生が止まり、やり直すと再び変更後の設定で合成できる", async () => {
+  const { editor, addNote, click, engine, pause } = setup();
+  await addNote();
+  await click("エンジンに接続");
+  const teacher = editor.get<HTMLSelectElement>("#song-teacher");
+  const voice = editor.get<HTMLSelectElement>("#song-voice");
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  await teacher.setValue("1");
+  await voice.setValue("3");
+  await tempo.setValue("9");
+  await tempo.setValue("95");
+  await click("再生");
+  await click("元に戻す");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(tempo.element.value).toBe("120");
+  await click("元に戻す");
+  expect(voice.element.value).toBe("2");
+  expect(teacher.element.value).toBe("1");
+  await click("元に戻す");
+  expect(teacher.element.value).toBe("0");
+  await click("やり直す");
+  await click("やり直す");
+  await click("やり直す");
+  await click("再生");
+  expect(engine.synthesize.mock.calls[1][1]).toMatchObject({ teacherId: 1, voiceId: 3, tempo: 95 });
+  editor.unmount();
+});
+
+test.each(["停止", "歌詞", "削除", "移動", "歌声", "テンポ", "やり直す", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
   const { editor, addNote, click, engine, play, visible, download, wav } = setup();
   await click("エンジンに接続");
   await addNote();
+  if (action === "やり直す") {
+    await editor.get(".properties select").setValue("2");
+    await click("元に戻す");
+  }
   let finish!: (value: Blob) => void;
   engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   await click(action === "停止" || action === "削除" ? "WAV 書き出し" : "再生");
   const signal = engine.synthesize.mock.calls[0][2];
   switch (action) {
     case "停止": await click("停止"); break;
+    case "やり直す": await click("やり直す"); break;
     case "歌詞": await editor.get('input[type="text"]').setValue("い"); break;
     case "削除": await editor.get("button.remove").trigger("click"); break;
     case "移動": await editor.get('button[aria-label="半音上げる"]').trigger("click"); break;
