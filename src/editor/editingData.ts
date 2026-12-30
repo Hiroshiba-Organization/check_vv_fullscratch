@@ -1,7 +1,14 @@
 import type { SongNote } from "../service/songEngine";
-import type { TalkAdjustments } from "../service/talkEngine";
+import type { TalkAccentPhrase, TalkAdjustments } from "../service/talkEngine";
 
-export type TalkLine = { id: number; text: string; styleId?: number; adjustments?: TalkAdjustments };
+export type EditedAccent = TalkAccentPhrase & { initialAccent: number };
+export type TalkLine = {
+  id: number;
+  text: string;
+  styleId?: number;
+  adjustments?: TalkAdjustments;
+  accents?: EditedAccent[];
+};
 export type SongData = { notes: SongNote[]; tempo: number; teacherId?: number; voiceId?: number };
 
 export const pitches = ["C5", "B4", "A♯4", "A4", "G♯4", "G4", "F♯4", "F4", "E4", "D♯4", "D4", "C♯4", "C4"];

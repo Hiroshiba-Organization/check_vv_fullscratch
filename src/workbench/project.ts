@@ -17,9 +17,22 @@ function singleLine(value: unknown): value is string {
   return typeof value === "string" && !/[\r\n]/.test(value);
 }
 
+function validPhrase(value: unknown) {
+  if (!record(value, ["moras", "accent", "initialAccent", "pause", "isInterrogative"])) return false;
+  const { moras, accent, initialAccent, pause, isInterrogative } = value;
+  if (!Array.isArray(moras) || !moras.length || !moras.every(mora => singleLine(mora) && mora.length > 0)) return false;
+  return [accent, initialAccent].every(position =>
+    typeof position === "number" && Number.isInteger(position) && position >= 1 && position <= moras.length) &&
+    (pause === undefined || (singleLine(pause) && pause.length > 0)) &&
+    (isInterrogative === undefined || typeof isInterrogative === "boolean");
+}
+
 function validLine(line: unknown): line is SavedLine {
-  if (!record(line, ["text", "styleId", "adjustments"]) || !singleLine(line.text)) return false;
+  if (!record(line, ["text", "styleId", "adjustments", "accents"]) || !singleLine(line.text)) return false;
   if (line.styleId !== undefined && !isStyleId(line.styleId)) return false;
+  const accents = line.accents;
+  if (accents !== undefined && (!line.text.trim() || !Array.isArray(accents) ||
+      !accents.length || !accents.every(validPhrase))) return false;
   const changes = line.adjustments;
   if (changes === undefined) return true;
   if (!record(changes, adjustmentKeys)) return false;
@@ -60,7 +73,7 @@ function checkedProject(value: unknown) {
   if (!Array.isArray(talk) || !talk.length || talk.length > 1000) {
     throw new Error("トークは 1〜1000 行にしてください。");
   }
-  if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値を確認してください。");
+  if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値・アクセントを確認してください。");
   if (song !== undefined && !validSong(song)) {
     throw new Error("ソングの音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。");
   }
@@ -72,7 +85,7 @@ function checkSize(file: Blob) {
 }
 
 export function createProject(lines: TalkLine[], song: SongData) {
-  const talk = lines.map(({ text, styleId, adjustments }) => ({ text, styleId, adjustments }));
+  const talk = lines.map(({ text, styleId, adjustments, accents }) => ({ text, styleId, adjustments, accents }));
   // 初期状態ならソングを無効にした環境でも開けるようにする。
   const hasSong = song.notes.length || song.tempo !== initialTempo ||
     song.teacherId !== undefined || song.voiceId !== undefined;
