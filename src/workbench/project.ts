@@ -1,4 +1,6 @@
-import { initialTempo, newSong, pitches, steps, type SongData, type TalkLine } from "../editor/editingData";
+import {
+  initialTempo, maxMeasures, newSong, pitches, stepsPerMeasure, type SongData, type TalkLine,
+} from "../editor/editingData";
 import { isStyleId } from "../service/engineRequest";
 import { talkParameters } from "../service/talkEngine";
 
@@ -43,11 +45,16 @@ function validLine(line: unknown): line is SavedLine {
 }
 
 function validSong(song: unknown): song is SongData {
-  if (!record(song, ["notes", "tempo", "teacherId", "voiceId"]) ||
+  if (!record(song, ["notes", "tempo", "teacherId", "voiceId", "measures"]) ||
       typeof song.tempo !== "number" || !Number.isFinite(song.tempo) || song.tempo < 1 ||
       (song.teacherId !== undefined && !isStyleId(song.teacherId)) ||
       (song.voiceId !== undefined && !isStyleId(song.voiceId)) ||
-      !Array.isArray(song.notes) || song.notes.length > steps) return false;
+      !Array.isArray(song.notes)) return false;
+
+  const { measures = 1 } = song;
+  if (typeof measures !== "number" || !Number.isInteger(measures) || measures < 1 || measures > maxMeasures) return false;
+  const steps = measures * stepsPerMeasure;
+  if (song.notes.length > steps) return false;
 
   const used = new Set<number>();
   for (const note of song.notes) {
@@ -75,7 +82,7 @@ function checkedProject(value: unknown) {
   }
   if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値・アクセントを確認してください。");
   if (song !== undefined && !validSong(song)) {
-    throw new Error("ソングの音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。");
+    throw new Error(`ソングの小節数（1〜${maxMeasures}）・音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。`);
   }
   return { format, version, talk, song };
 }
@@ -88,7 +95,7 @@ export function createProject(lines: TalkLine[], song: SongData) {
   const talk = lines.map(({ text, styleId, adjustments, accents }) => ({ text, styleId, adjustments, accents }));
   // 初期状態ならソングを無効にした環境でも開けるようにする。
   const hasSong = song.notes.length || song.tempo !== initialTempo ||
-    song.teacherId !== undefined || song.voiceId !== undefined;
+    (song.measures !== undefined && song.measures !== 1) || song.teacherId !== undefined || song.voiceId !== undefined;
   const project = checkedProject({ format, version, talk, song: hasSong ? song : undefined });
   const file = new Blob([JSON.stringify(project)], { type: "application/json" });
   checkSize(file);

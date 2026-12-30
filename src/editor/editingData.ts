@@ -9,10 +9,11 @@ export type TalkLine = {
   adjustments?: TalkAdjustments;
   accents?: EditedAccent[];
 };
-export type SongData = { notes: SongNote[]; tempo: number; teacherId?: number; voiceId?: number };
+export type SongData = { notes: SongNote[]; tempo: number; teacherId?: number; voiceId?: number; measures?: number };
 
 export const pitches = ["C5", "B4", "A♯4", "A4", "G♯4", "G4", "F♯4", "F4", "E4", "D♯4", "D4", "C♯4", "C4"];
-export const steps = 16;
+export const stepsPerMeasure = 16;
+export const maxMeasures = 16;
 export const initialTempo = 120;
 
 export function newLines(): TalkLine[] {
