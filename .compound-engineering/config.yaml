@@ -222,10 +222,14 @@ autonomous_profile: hands-off
 autonomous_motions: [main-red, bugs, security, backlog, stack, climb, create]
 autonomous_landing: pull-request
 autonomous_merge_method: squash
-autonomous_ci: if-running
+autonomous_ci: required
+autonomous_checks:
+  - run: git show --check --format= HEAD && git diff --check origin/main...HEAD
+  - run: git ls-files -z -- '*.js' '*.mjs' '*.cjs' | xargs -0 -r -n 1 node --check
 autonomous_trusted_authors: [Hiroshiba]
 autonomous_open_pr_cap: 5
 autonomous_landing_steps:
+  - PR の最新コミットで GitHub Actions の Verify と「アプリの検証」が成功したことを確認する。
   - Github issueが先に存在するようにし、issueに紐づかないPRは作らない
   - Githubのmainブランチの変更はPRのsquash マージのみによって行われる
 autonomous_rules:
