@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createTalkEngine } from "./talkEngine";
+import { createTalkEngine, WavSizeLimitError } from "./talkEngine";
 
 const origin = "http://127.0.0.1:50021";
 const query = {
@@ -11,6 +11,59 @@ const query = {
 const wav = new Blob([Uint8Array.from(atob(
   "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
 ), c => c.charCodeAt(0))], { type: "audio/wav" });
+
+function wavStream(parts: Uint8Array[], headers: Record<string, string> = {}) {
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const part = parts.shift();
+      if (part) controller.enqueue(part);
+      else controller.close();
+    },
+    cancel,
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { headers: { "Content-Type": "audio/wav", ...headers } }), cancel };
+}
+
+test("複数回に分かれて届く WAV が残り容量ちょうどなら最後まで受け取る", async () => {
+  const bytes = new Uint8Array(await wav.arrayBuffer());
+  const { response, cancel } = wavStream([bytes.slice(0, 4), bytes.slice(4, -1), bytes.slice(-1)]);
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(query)).mockResolvedValueOnce(response);
+  const result = await createTalkEngine(request).synthesize("朝", 1, undefined, undefined, undefined, wav.size);
+  expect(result.type).toBe("audio/wav");
+  expect(await result.arrayBuffer()).toEqual(bytes.buffer);
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+test.each(["合成", "結合"])("%s 中に実際の受信量が上限を超えたら次のチャンクを読まずに中止する", async stage => {
+  const bytes = new Uint8Array(await wav.arrayBuffer());
+  const parts = [bytes, Uint8Array.of(1), Uint8Array.of(2)];
+  const { response, cancel } = wavStream(parts, stage === "結合" ? { "Content-Length": String(wav.size) } : {});
+  const request = vi.fn<typeof fetch>();
+  if (stage === "合成") request.mockResolvedValueOnce(Response.json(query));
+  request.mockResolvedValueOnce(response);
+  const engine = createTalkEngine(request);
+  const pending = stage === "合成"
+    ? engine.synthesize("朝", 1, undefined, undefined, undefined, wav.size)
+    : engine.connectWaves([wav, wav], undefined, wav.size);
+  await expect(pending).rejects.toBeInstanceOf(WavSizeLimitError);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(parts).toEqual([Uint8Array.of(2)]);
+});
+
+test("受信待ちの途中で停止すると読み取りを中止し、中断として扱う", async () => {
+  const controller = new AbortController();
+  let started!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({ pull: started, cancel }, { highWaterMark: 0 });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(body));
+  const pending = createTalkEngine(request).connectWaves([wav, wav], controller.signal, wav.size);
+  await reading;
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(cancel).toHaveBeenCalledOnce();
+});
 
 test("複数の WAV を順に Base64 で送信し、結合した WAV を受け取る", async () => {
   const long = new Blob([wav, new Uint8Array(256 * 1024).fill(255)]);

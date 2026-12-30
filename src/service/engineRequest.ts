@@ -27,8 +27,42 @@ export async function readStyles(response: Response) {
   return result;
 }
 
-export async function readWav(response: Response) {
-  const wav = await response.blob();
+export class WavSizeLimitError extends Error {
+  constructor() {
+    super("音声のサイズが上限を超えました。");
+  }
+}
+
+async function readLimitedWav(response: Response, maxBytes: number, signal?: AbortSignal) {
+  const reader = response.body?.getReader();
+  if (!reader) throw invalidResponse();
+  const chunks: BlobPart[] = [];
+  let total = 0;
+  // 読み取りの中止に失敗しても、元の中断や上限超過を呼び出し元に伝える。
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        cancel();
+        throw new WavSizeLimitError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+  return new Blob(chunks, { type: response.headers.get("Content-Type") ?? "" });
+}
+
+export async function readWav(response: Response, maxBytes?: number, signal?: AbortSignal) {
+  const wav = maxBytes === undefined ? await response.blob() : await readLimitedWav(response, maxBytes, signal);
   const header = await wav.slice(0, 12).text();
   if (wav.type.split(";")[0] !== "audio/wav" || wav.size <= 44 ||
       !header.startsWith("RIFF") || !header.endsWith("WAVE")) throw invalidResponse();
@@ -51,8 +85,9 @@ export function createEngineRequest(request: typeof fetch) {
       const result = await read(response);
       signal?.throwIfAborted();
       return result;
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (error instanceof WavSizeLimitError) throw error;
       throw invalidResponse();
     }
   }

@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onDeactivated, ref, shallowRef } from "vue";
-import type { TalkAdjustments, TalkEngine, TalkStyle } from "../service/talkEngine";
+import { WavSizeLimitError, type TalkAdjustments, type TalkEngine, type TalkStyle } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 import { playWav } from "./playWav";
 
@@ -110,34 +110,38 @@ export function useTalkVoice(engine: TalkEngine) {
     }
 
     const waves: Blob[] = [];
-    let total = 0;
+    let remaining = maxExportBytes;
     for (const [index, line] of lines.entries()) {
       if (!line.text.trim()) continue;
       message.value = `${index + 1}行目を合成中…（全${lines.length}行）`;
-      let wave: Blob;
       try {
-        wave = await engine.synthesize(line.text, line.styleId ?? defaultStyle, signal, line.adjustments);
-      } catch {
+        const wave = await engine.synthesize(line.text, line.styleId ?? defaultStyle, signal,
+          line.adjustments, undefined, remaining);
+        if (signal.aborted) return;
+        remaining -= wave.size;
+        if (remaining < 0) throw new WavSizeLimitError();
+        waves.push(wave);
+      } catch (error) {
+        if (error instanceof WavSizeLimitError) {
+          return fail(`${index + 1}行目で音声の合計が 32 MiB を超えました。台本を分けてください。`);
+        }
         return fail(`${index + 1}行目の音声を合成できませんでした。`);
       }
-      if (signal.aborted) return;
-      total += wave.size;
-      if (total > maxExportBytes) {
-        return fail(`${index + 1}行目で音声の合計が 32 MiB を超えました。台本を分けてください。`);
-      }
-      waves.push(wave);
     }
 
     let result = waves[0];
     if (waves.length > 1) {
       message.value = "音声を結合中…";
       try {
-        result = await engine.connectWaves(waves, signal);
-      } catch {
+        result = await engine.connectWaves(waves, signal, maxExportBytes);
+        if (signal.aborted) return;
+        if (result.size > maxExportBytes) throw new WavSizeLimitError();
+      } catch (error) {
+        if (error instanceof WavSizeLimitError) {
+          return fail("結合後の音声が 32 MiB を超えました。台本を分けてください。");
+        }
         return fail("音声を結合できませんでした。エンジンの状態を確認してください。");
       }
-      if (signal.aborted) return;
-      if (result.size > maxExportBytes) return fail("結合後の音声が 32 MiB を超えました。台本を分けてください。");
     }
     try {
       downloadBlob(result, "台本.wav");
