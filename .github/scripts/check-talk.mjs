@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { openEditor, respondToTalk, silentWav } from "./editor-fixture.mjs";
 
+const isFocused = element => element === element.ownerDocument.activeElement;
+
 async function enterLines(page, lines) {
   const rows = page.getByRole("textbox", { name: /^\d+\s*行目$/ });
   for (const [index, text] of lines.entries()) {
@@ -41,23 +43,22 @@ test("Chrome で行の複製を取り消してやり直し、キー操作で保�
   const page = await openEditor(t);
   const rows = await enterLines(page, ["晴れ。"]);
   const texts = () => rows.evaluateAll(inputs => inputs.map(input => input.value));
-  const focused = input => input === document.activeElement;
   await rows.first().press("Home");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+d");
   await rows.nth(1).waitFor();
-  assert.ok(await rows.nth(1).evaluate(focused));
+  assert.ok(await rows.nth(1).evaluate(isFocused));
 
   await page.keyboard.press("Control+z");
   await rows.nth(1).waitFor({ state: "detached" });
   assert.deepEqual(await texts(), ["晴れ。"]);
-  assert.ok(await rows.first().evaluate(focused));
+  assert.ok(await rows.first().evaluate(isFocused));
   assert.deepEqual(await rows.first().evaluate(input => [input.selectionStart, input.selectionEnd]), [1, 1]);
 
   await page.keyboard.press("Control+Shift+z");
   await rows.nth(1).waitFor();
   assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
-  assert.ok(await rows.nth(1).evaluate(focused));
+  assert.ok(await rows.nth(1).evaluate(isFocused));
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.keyboard.press("Control+s"),
@@ -106,7 +107,6 @@ test("Chrome で中央の行から Tab で話者と再生に移動し、再生�
   const voice = page.getByRole("region", { name: "トークの音声" });
   const button = name => voice.getByRole("button", { name, exact: true });
   const style = voice.getByRole("combobox", { name: "話者とスタイル" });
-  const isFocused = element => element === element.ownerDocument.activeElement;
   await button("エンジンに接続").press("Enter");
   await voice.getByRole("combobox", { name: "対象行" }).press("ArrowUp");
   await page.keyboard.press("Tab");
