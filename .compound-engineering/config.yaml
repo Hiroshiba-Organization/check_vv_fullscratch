@@ -219,7 +219,7 @@
 # autonomous_open_pr_cap: 5                   # default 5
 
 autonomous_profile: hands-off
-autonomous_motions: [main-red, bugs, security, backlog, stack, climb]
+autonomous_motions: [main-red, bugs, security, backlog, stack, climb, create]
 autonomous_landing: pull-request
 autonomous_merge_method: squash
 autonomous_ci: if-running
