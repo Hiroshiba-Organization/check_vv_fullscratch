@@ -1,6 +1,7 @@
 import { initialTempo, newSong, pitches, steps, type SongData, type TalkLine } from "../editor/editingData";
 import { isStyleId } from "../service/engineRequest";
 import { talkParameters } from "../service/talkEngine";
+import { validTuning } from "../service/talkMora";
 
 type SavedLine = Omit<TalkLine, "id">;
 
@@ -18,13 +19,14 @@ function singleLine(value: unknown): value is string {
 }
 
 function validPhrase(value: unknown) {
-  if (!record(value, ["moras", "accent", "initialAccent", "pause", "isInterrogative"])) return false;
+  if (!record(value, ["moras", "accent", "initialAccent", "pause", "isInterrogative",
+    "moraData", "initialPauseLength", "pauseLength", "autoAccent"])) return false;
   const { moras, accent, initialAccent, pause, isInterrogative } = value;
   if (!Array.isArray(moras) || !moras.length || !moras.every(mora => singleLine(mora) && mora.length > 0)) return false;
   return [accent, initialAccent].every(position =>
     typeof position === "number" && Number.isInteger(position) && position >= 1 && position <= moras.length) &&
     (pause === undefined || (singleLine(pause) && pause.length > 0)) &&
-    (isInterrogative === undefined || typeof isInterrogative === "boolean");
+    (isInterrogative === undefined || typeof isInterrogative === "boolean") && validTuning(value, moras.length);
 }
 
 function validLine(line: unknown): line is SavedLine {
@@ -73,7 +75,7 @@ function checkedProject(value: unknown) {
   if (!Array.isArray(talk) || !talk.length || talk.length > 1000) {
     throw new Error("トークは 1〜1000 行にしてください。");
   }
-  if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値・アクセントを確認してください。");
+  if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値・アクセント・モーラを確認してください。");
   if (song !== undefined && !validSong(song)) {
     throw new Error("ソングの音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。");
   }

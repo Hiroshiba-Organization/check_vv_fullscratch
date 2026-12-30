@@ -208,7 +208,9 @@ function duplicateAfter(index: number) {
   const { text, styleId, adjustments, accents } = lines.value[index];
   return addAfter(index, {
     text, styleId, adjustments: adjustments && { ...adjustments },
-    accents: accents?.map(phrase => ({ ...phrase, moras: [...phrase.moras] })),
+    accents: accents?.map(phrase => ({
+      ...phrase, moras: [...phrase.moras], moraData: phrase.moraData?.map(mora => ({ ...mora })),
+    })),
   });
 }
 
