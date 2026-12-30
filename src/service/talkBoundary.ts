@@ -4,6 +4,17 @@ export function boundaryEditingEnabled() {
   return import.meta.env.VITE_ENABLE_ACCENT_BOUNDARY === "true";
 }
 
+// 句の番号が変わっても、句末の情報は行頭からのモーラ数で対応付けられる。
+export function phrasesByEnd<T extends { moras: readonly unknown[] }>(phrases: readonly T[]) {
+  const ends = new Map<number, T>();
+  let end = 0;
+  for (const phrase of phrases) {
+    end += phrase.moras.length;
+    ends.set(end, phrase);
+  }
+  return ends;
+}
+
 function validSource(source: SourcePhrase) {
   if (!source || typeof source !== "object" || Array.isArray(source) ||
       !Object.keys(source).every(key => ["length", "initialAccent", "fixedAccent"].includes(key))) return false;

@@ -1,4 +1,5 @@
 import type { SourcePhrase } from "../service/talkAccent";
+import { phrasesByEnd } from "../service/talkBoundary";
 import type { EditedAccent } from "./editingData";
 
 export type BoundaryChange =
@@ -41,15 +42,9 @@ export function editBoundary(phrases: EditedAccent[], change: BoundaryChange): E
 
   const moras = phrases.flatMap(phrase => phrase.moras);
   const moraData = phrases.flatMap(phrase => phrase.moraData!);
-  const ends = new Map<number, EditedAccent>();
-  let end = 0;
-  for (const phrase of phrases) {
-    end += phrase.moras.length;
-    ends.set(end, phrase);
-  }
+  const ends = phrasesByEnd(phrases);
 
-  // 句の番号が変わっても、モーラと句末の情報は行頭からの位置で対応付ける。
-  end = 0;
+  let end = 0;
   let sourceEnd = 0;
   let cursor = 0;
   return target.map<EditedAccent>(({ length, initialAccent, fixedAccent }) => {

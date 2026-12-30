@@ -1,5 +1,5 @@
 import { invalidResponse } from "./engineRequest";
-import { checkBoundaries } from "./talkBoundary";
+import { checkBoundaries, phrasesByEnd } from "./talkBoundary";
 import { hasMoraEdits, validTuning, type PhraseTuning } from "./talkMora";
 
 export type SourcePhrase = { length: number; initialAccent: number; fixedAccent?: number };
@@ -101,14 +101,9 @@ function regroup(phrases: EnginePhrase[], accents: readonly TalkAccentPhrase[]) 
     throw new AccentMismatchError();
   }
 
-  const ends = new Map<number, EnginePhrase>();
-  let end = 0;
-  for (const phrase of phrases) {
-    end += phrase.moras.length;
-    ends.set(end, phrase);
-  }
+  const ends = phrasesByEnd(phrases);
   const moras = phrases.flatMap(phrase => phrase.moras);
-  end = 0;
+  let end = 0;
   const result = accents.map(edit => {
     const start = end;
     end += edit.moras.length;
