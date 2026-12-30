@@ -387,7 +387,10 @@ function cellLabel(pitch: string, step: number) {
         </select>
       </template>
       <Label for="song-tempo">テンポ（BPM）</Label>
-      <input id="song-tempo" ref="tempoInput" v-model.number="tempo" type="number" min="1" step="any">
+      <input
+        id="song-tempo" ref="tempoInput" v-model.number="tempo"
+        type="number" min="1" step="any" :disabled="!styles && !!active"
+      >
       <template v-if="styles">
         <button :disabled="!!active || !!guidance" @click="sing(false)">再生</button>
         <button :disabled="!!active || !!guidance" @click="sing(true)">WAV 書き出し</button>
