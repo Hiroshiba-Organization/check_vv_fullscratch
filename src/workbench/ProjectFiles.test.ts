@@ -223,7 +223,8 @@ test.each(["台本", "歌詞", "変換開始", "テキスト読み込み"])("読
   await flushPromises();
   expect(confirm).not.toHaveBeenCalled();
   expect(app.get('[role="alert"]').text()).toContain("編集");
-  expect(app.get("input").element.value).toBe(action === "変換開始" ? "" : "編集中");
+  const field = action === "歌詞" ? ".properties input" : "ol input";
+  expect(app.get<HTMLInputElement>(field).element.value).toBe(action === "変換開始" ? "" : "編集中");
   app.unmount();
 });
 
@@ -432,6 +433,7 @@ test("指定順でトラックを選んで確認し、台本と歌声の指定�
   await click(importTrack);
   expect(app.find("#song-track").exists()).toBe(false);
   expect(app.get(".properties strong").text()).toBe("C2・17マス目");
+  expect(app.get<HTMLInputElement>("#song-tempo").element.value).toBe("110");
   expect(app.get<HTMLInputElement>(".properties input").element.value).toBe("");
   await click("元に戻す");
   expect(app.get("td button.note").text()).toBe("あ");
@@ -450,6 +452,7 @@ test("指定順でトラックを選んで確認し、台本と歌声の指定�
   await open(saved);
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("保持");
   await click("ソング");
+  expect(app.get<HTMLInputElement>("#song-tempo").element.value).toBe("110");
   await click("次の小節");
   await click("低い音域へ");
   await click("低い音域へ");

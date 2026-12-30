@@ -21,10 +21,10 @@ test("切り替え後も両方の入力と音符の選択を保持する", async
   await song.trigger("click");
   expect(app.get("h1").text()).toBe("ソング");
   await app.get("td button").trigger("click");
-  await app.get("input").setValue("あ");
+  await app.get<HTMLInputElement>(".properties input").setValue("あ");
   await talk.trigger("click");
   expect(app.get<HTMLInputElement>("#line-0").element.value).toBe("おはよう");
   await song.trigger("click");
-  expect(app.get("input").element.value).toBe("あ");
+  expect(app.get<HTMLInputElement>(".properties input").element.value).toBe("あ");
   app.unmount();
 });

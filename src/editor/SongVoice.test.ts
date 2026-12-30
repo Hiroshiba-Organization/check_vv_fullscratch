@@ -58,6 +58,49 @@ function setup() {
   return { editor, visible, click, addNote, engine, styles, wav, play, pause, createURL, revokeURL, download };
 }
 
+test("未接続でテンポを編集して履歴を往復し、接続したら指定した速さで合成する", async () => {
+  const { editor, addNote, click, engine } = setup();
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  expect(tempo.element.value).toBe("120");
+  expect(editor.find("#song-voice").exists()).toBe(false);
+  await tempo.setValue("0");
+  expect(editor.text()).toContain("1 BPM 以上");
+  await click("元に戻す");
+  expect(tempo.element.value).toBe("120");
+  await tempo.setValue("95.5");
+  await click("元に戻す");
+  expect(tempo.element.value).toBe("120");
+  await click("やり直す");
+  expect(tempo.element.value).toBe("95.5");
+  await addNote();
+  expect(engine.listStyles).not.toHaveBeenCalled();
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await click("エンジンに接続");
+  expect(editor.get<HTMLInputElement>("#song-tempo").element.value).toBe("95.5");
+  await click("再生");
+  expect(engine.synthesize.mock.calls[0][1].tempo).toBe(95.5);
+  editor.unmount();
+});
+
+test("接続待ちの間だけテンポ入力を止め、接続中止でも編集に戻れる", async () => {
+  const { editor, click, engine, styles } = setup();
+  let finish!: (result: typeof styles) => void;
+  engine.listStyles.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  await click("エンジンに接続");
+  expect(tempo.element.disabled).toBe(true);
+  await click("停止");
+  expect(tempo.element.disabled).toBe(false);
+  await tempo.setValue("80");
+  finish(styles);
+  await flushPromises();
+  expect(editor.find("#song-voice").exists()).toBe(false);
+  await click("エンジンに接続");
+  expect(tempo.element.disabled).toBe(false);
+  expect(tempo.element.value).toBe("80");
+  editor.unmount();
+});
+
 test("接続してから歌い方・歌声・テンポを選び、入力した歌詞で再生、停止、WAV 保存できる", async () => {
   const { editor, addNote, click, engine, play, pause, createURL, revokeURL, download, wav } = setup();
   await addNote();
@@ -248,8 +291,10 @@ test("接続失敗や未対応のときは再接続でき、入力不足を合�
   engine.listStyles.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ ...styles, voices: [] });
   await click("エンジンに接続");
   expect(editor.text()).toContain("接続できません");
+  expect(editor.get<HTMLInputElement>("#song-tempo").element.disabled).toBe(false);
   await click("エンジンに接続");
   expect(editor.text()).toContain("歌声に対応");
+  expect(editor.get<HTMLInputElement>("#song-tempo").element.disabled).toBe(false);
   await click("エンジンに接続");
   expect(editor.text()).toContain("音符を追加");
   await editor.get("td button").trigger("click");
