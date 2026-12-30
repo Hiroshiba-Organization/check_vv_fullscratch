@@ -1,0 +1,25 @@
+name: main の更新を edge 配信に渡す
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.repository == 'Hiroshiba-Organization/check_vv_fullscratch' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # 書き込み権限を持つこのジョブでは、リポジトリのコードを取得・実行しない。
+      - name: main から Pages 配信を起動
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          url=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" \
+            -H "X-GitHub-Api-Version: 2026-03-10" -f ref=main --jq .html_url)
+          [[ "$url" == "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/"* ]]
+          echo "[配信の進行状況を確認する]($url)" >> "$GITHUB_STEP_SUMMARY"
