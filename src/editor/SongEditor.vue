@@ -2,17 +2,25 @@
 import { computed, nextTick, onDeactivated, reactive, ref, toRefs, type Ref } from "vue";
 import { Label } from "reka-ui";
 import { createSongEngine, type SongEngine, type SongNote } from "../service/songEngine";
+import { initialRange, maxOctave, minOctave, octaveRow, octaveSize, pitches, rowInRange } from "../service/songPitch";
 import { useSongVoice } from "./useSongVoice";
 import { useEditHistory } from "./useEditHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
-import { maxMeasures, newSong, pitches, stepsPerMeasure, type SongData } from "./editingData";
+import { maxMeasures, newSong, stepsPerMeasure, type SongData } from "./editingData";
 
 const song = defineModel<SongData>({ default: () => reactive(newSong()) });
 const { notes, tempo: songTempo } = toRefs(song.value);
 const selected = ref<SongNote>();
 const message = ref("");
 const roll = ref<HTMLTableElement>();
-const cursor = ref({ row: pitches.length - 1, step: 1 });
+const cursor = ref({ row: octaveRow(initialRange.low), step: 1 });
+const pitchRange = computed(() => song.value.pitchRange ?? initialRange);
+const octave = ref(initialRange.low);
+const visibleRange = computed(() => ({ low: octave.value, high: octave.value + 1 }));
+const visibleRows = computed(() => Array.from({ length: octaveSize + 1 }, (_, i) => {
+  const row = octaveRow(visibleRange.value.high) + i;
+  return { row, pitch: pitches[row] };
+}));
 const measures = computed(() => song.value.measures ?? 1);
 const totalSteps = computed(() => measures.value * stepsPerMeasure);
 const currentMeasure = computed(() => Math.ceil(cursor.value.step / stepsPerMeasure));
@@ -26,7 +34,8 @@ function measureStart(measure: number) {
 }
 
 function isVisible(note: SongNote) {
-  return note.start < firstStep.value + stepsPerMeasure && note.start + note.length > firstStep.value;
+  return rowInRange(pitches.indexOf(note.pitch), visibleRange.value) &&
+    note.start < firstStep.value + stepsPerMeasure && note.start + note.length > firstStep.value;
 }
 
 type LyricSelection = Parameters<HTMLInputElement["setSelectionRange"]>;
@@ -47,8 +56,11 @@ const {
   styles, teacherId: teacher, voiceId: voice, missingTeacher, missingVoice, active, status, guidance, connect, sing, stop,
 } = useSongVoice(props.engine ?? createSongEngine(), song);
 
-function copySong({ notes, tempo, teacherId, voiceId, measures }: SongData) {
-  return { notes: notes.map(note => ({ ...note })), tempo, teacherId, voiceId, measures };
+function copySong({ notes, tempo, teacherId, voiceId, measures, pitchRange }: SongData) {
+  return {
+    notes: notes.map(note => ({ ...note })), tempo, teacherId, voiceId, measures,
+    pitchRange: pitchRange && { ...pitchRange },
+  };
 }
 
 function snapshot(range?: LyricSelection) {
@@ -56,6 +68,7 @@ function snapshot(range?: LyricSelection) {
     data: copySong(song.value),
     selectedIndex: selected.value ? notes.value.indexOf(selected.value) : -1,
     cursor: { ...cursor.value },
+    octave: octave.value,
     range,
   };
 }
@@ -65,6 +78,7 @@ const { record, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<Return
   Object.assign(song.value, copySong(to.data));
   selected.value = notes.value[to.selectedIndex];
   cursor.value = { ...to.cursor };
+  octave.value = to.octave;
   message.value = "";
   beforeInput = undefined;
   if (focused === tempoInput.value) return;
@@ -157,7 +171,7 @@ function activate(row: number, step: number) {
   const pitch = pitches[row];
   const existing = timeline.value[step];
   if (existing && existing.pitch !== pitch) {
-    message.value = "他の音符と重なるため追加できません。";
+    message.value = `${existing.pitch} の音符と重なるため追加できません。`;
     return;
   }
   message.value = "";
@@ -194,8 +208,9 @@ function moveNote(move: typeof moves[number]) {
   const row = pitches.indexOf(note.pitch) + move.rows;
   const start = note.start + move.steps;
   const end = start + note.length;
-  if (row < 0 || row >= pitches.length) {
-    message.value = "音高の範囲（C4〜C5）を超えるため移動できません。";
+  if (!rowInRange(row, pitchRange.value)) {
+    const { low, high } = pitchRange.value;
+    message.value = `音高の範囲（C${low}〜C${high}）を超えるため移動できません。`;
     return;
   }
   if (start < 1 || end > totalSteps.value + 1) {
@@ -209,7 +224,7 @@ function moveNote(move: typeof moves[number]) {
   edit(() => {
     note.pitch = pitches[row];
     note.start = start;
-    cursor.value = { row, step: start };
+    setCursor(row, start);
   });
   message.value = "";
 }
@@ -219,15 +234,39 @@ async function focusCursor() {
   roll.value?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
 }
 
-function moveCursor(row: number, step: number) {
-  if (row < 0 || row >= pitches.length || step < 1 || step > totalSteps.value) return;
-  const previous = currentMeasure.value;
+function setCursor(row: number, step: number, target = octave.value) {
+  if (row < octaveRow(target + 1)) target++;
+  else if (row > octaveRow(target)) target--;
+  octave.value = target;
   cursor.value = { row, step };
-  if (currentMeasure.value !== previous) {
+}
+
+function moveCursor(row: number, step: number, target = octave.value) {
+  if (!rowInRange(row, pitchRange.value) || step < 1 || step > totalSteps.value) return;
+  const previousMeasure = currentMeasure.value;
+  const previousOctave = octave.value;
+  setCursor(row, step, target);
+  if (currentMeasure.value !== previousMeasure || octave.value !== previousOctave) {
     if (selected.value && !isVisible(selected.value)) selected.value = undefined;
     message.value = "";
   }
   focusCursor();
+}
+
+function showOctave(target: number) {
+  if (target < pitchRange.value.low || target >= pitchRange.value.high) return;
+  const row = cursor.value.row + (octave.value - target) * octaveSize;
+  moveCursor(row, cursor.value.step, target);
+}
+
+function addOctave(direction: -1 | 1) {
+  const { low, high } = pitchRange.value;
+  const next = direction === 1 ? { low, high: high + 1 } : { low: low - 1, high };
+  if (next.low < minOctave || next.high > maxOctave) return;
+  edit(() => {
+    song.value.pitchRange = next;
+    showOctave(direction === 1 ? high : next.low);
+  });
 }
 
 function showMeasure(measure: number) {
@@ -249,6 +288,11 @@ function onKeydown(event: KeyboardEvent, row: number, step: number) {
     case "ArrowRight": step++; break;
     case "ArrowUp": row--; break;
     case "ArrowDown": row++; break;
+    case "PageUp":
+    case "PageDown":
+      event.preventDefault();
+      showOctave(octave.value + (event.key === "PageUp" ? 1 : -1));
+      return;
     case "Delete": {
       const note = noteAt(pitches[row], step);
       if (note) remove(note);
@@ -268,10 +312,10 @@ function cellText(pitch: string, step: number) {
 }
 
 function cellLabel(pitch: string, step: number) {
-  const note = noteAt(pitch, step);
-  const content = note
+  const note = timeline.value[step];
+  const content = note?.pitch === pitch
     ? `${note.start}マス目から${note.length}マス・${note.lyric || "歌詞なし"}`
-    : timeline.value[step] ? "他の音符あり" : "空き";
+    : note ? `他の音符あり（${note.pitch}）` : "空き";
   return `${pitch}・${step}マス目・${content}`;
 }
 </script>
@@ -327,6 +371,15 @@ function cellLabel(pitch: string, step: number) {
       <button :disabled="measures >= maxMeasures" @click="addMeasure">小節を追加</button>
       <span v-if="measures === maxMeasures">上限は {{ maxMeasures }} 小節です。</span>
     </div>
+    <div class="range" role="group" aria-label="音域">
+      <button :disabled="octave === pitchRange.low" @click="showOctave(octave - 1)">低い音域へ</button>
+      <span aria-live="polite">
+        表示 C{{ octave }}〜C{{ octave + 1 }}（全体 C{{ pitchRange.low }}〜C{{ pitchRange.high }}）
+      </span>
+      <button :disabled="octave + 1 === pitchRange.high" @click="showOctave(octave + 1)">高い音域へ</button>
+      <button :disabled="pitchRange.low === minOctave" @click="addOctave(-1)">低音を広げる</button>
+      <button :disabled="pitchRange.high === maxOctave" @click="addOctave(1)">高音を広げる</button>
+    </div>
     <div class="roll">
       <table ref="roll" aria-label="ピアノロール">
         <thead>
@@ -336,7 +389,7 @@ function cellLabel(pitch: string, step: number) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(pitch, row) in pitches" :key="pitch" :class="{ black: pitch.includes('♯') }">
+          <tr v-for="{ pitch, row } in visibleRows" :key="pitch" :class="{ black: pitch.includes('♯') }">
             <th scope="row">{{ pitch }}</th>
             <td v-for="step in visibleSteps" :key="step">
               <button
@@ -436,7 +489,7 @@ td button.note { background: #ace595; }
 td button.selected { color: white; background: #247338; }
 td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
 
-.voice, .properties, .measures {
+.voice, .properties, .measures, .range {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -444,7 +497,7 @@ td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
   margin: 18px;
 }
 
-.voice, .measures { gap: 8px; font-size: 14px; }
+.voice, .measures, .range { gap: 8px; font-size: 14px; }
 .voice select { max-width: 100%; }
 .voice input { flex: none; width: 5em; }
 button:disabled { opacity: 0.55; cursor: default; }
@@ -460,5 +513,5 @@ input, select {
 }
 
 input { width: 9em; }
-.history button, .voice button, .measures button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
+.history button, .voice button, .measures button, .range button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
 </style>
