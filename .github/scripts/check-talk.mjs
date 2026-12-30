@@ -37,6 +37,62 @@ test("Chrome で台本を保存し、再読み込み後に開くと空行を含�
   assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), lines);
 });
 
+test("Chrome で行の複製を取り消してやり直し、キー操作で保存した台本を開く", async t => {
+  const page = await openEditor(t);
+  const rows = await enterLines(page, ["晴れ。"]);
+  const texts = () => rows.evaluateAll(inputs => inputs.map(input => input.value));
+  const focused = input => input === document.activeElement;
+  await rows.first().press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+d");
+  await rows.nth(1).waitFor();
+  assert.ok(await rows.nth(1).evaluate(focused));
+
+  await page.keyboard.press("Control+z");
+  await rows.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await texts(), ["晴れ。"]);
+  assert.ok(await rows.first().evaluate(focused));
+  assert.deepEqual(await rows.first().evaluate(input => [input.selectionStart, input.selectionEnd]), [1, 1]);
+
+  await page.keyboard.press("Control+Shift+z");
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
+  assert.ok(await rows.nth(1).evaluate(focused));
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.keyboard.press("Control+s"),
+  ]);
+  assert.equal(download.suggestedFilename(), "編集データ.json");
+  const file = await download.path();
+  await rows.nth(1).fill("保存後の変更");
+
+  async function openSaved(accept) {
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.keyboard.press("Control+o"),
+    ]);
+    const [dialog] = await Promise.all([
+      page.waitForEvent("dialog").then(async dialog => {
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        return dialog;
+      }),
+      chooser.setFiles(file),
+    ]);
+    assert.equal(dialog.type(), "confirm");
+    await page.getByRole("button", { name: "編集データを開く" }).waitFor();
+  }
+
+  await openSaved(false);
+  assert.deepEqual(await texts(), ["晴れ。", "保存後の変更"]);
+  await rows.nth(1).focus();
+  await openSaved(true);
+  assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
+  assert.ok(await page.getByRole("button", { name: "元に戻す" }).isDisabled());
+  await rows.first().press("Control+z");
+  assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
+});
+
 test("Chrome で中央の行から Tab で話者と再生に移動し、再生・停止・WAV 保存ができる", async t => {
   const wav = silentWav(3);
   const requests = [];
