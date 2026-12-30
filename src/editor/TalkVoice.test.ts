@@ -107,16 +107,20 @@ test("音声欄から中間行を選んで、その行の文章とスタイル�
   editor.unmount();
 });
 
-test("台本の読み込みで先頭を選択し、音声だけを WAV に書き出す", async () => {
-  const { editor, click, engine, play, download, createURL, revokeURL, wav } = setup();
-  await click("エンジンに接続");
-  await editor.get("ol input").trigger("keydown", { key: "Enter" });
+function chooseNewScript() {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
     const data = new TextEncoder().encode("新しい台本").buffer;
     Object.defineProperty(this, "files", { value: [{ size: data.byteLength, arrayBuffer: async () => data }] });
     this.dispatchEvent(new Event("change"));
   });
+}
+
+test("台本の読み込みで先頭を選択し、音声だけを WAV に書き出す", async () => {
+  const { editor, click, engine, play, download, createURL, revokeURL, wav } = setup();
+  await click("エンジンに接続");
+  await editor.get("ol input").trigger("keydown", { key: "Enter" });
+  chooseNewScript();
   await click("テキスト読み込み");
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   await click("WAV 書き出し");
@@ -228,5 +232,105 @@ test("調整後もテキストには文章だけを書き出す", async () => {
     reader.readAsText(file);
   });
   expect(text).toBe("台本");
+  editor.unmount();
+});
+
+async function setupSequence(lines: string[]) {
+  const context = setup();
+  const { editor, click } = context;
+  for (const [index, text] of lines.entries()) {
+    if (index) await editor.findAll("ol input")[index - 1].trigger("keydown", { key: "Enter" });
+    await editor.findAll("ol input")[index].setValue(text);
+  }
+  await click("エンジンに接続");
+  const target = editor.get<HTMLSelectElement>("#talk-target");
+  return { ...context, target };
+}
+
+test("連続再生は空白行を飛ばし、各行の設定で一行ずつ再生して選択を維持する", async () => {
+  const { editor, click, target, engine, audio, play, pause, revokeURL } =
+    await setupSequence(["朝", "　 ", "夜"]);
+  await editor.get("#speedScale").setValue("1.5");
+  await target.setValue("1");
+  await editor.get('select[aria-label="話者とスタイル"]').setValue("2");
+  await editor.get("#pitchScale").setValue("0.1");
+  await click("連続再生");
+  expect(engine.synthesize).toHaveBeenCalledOnce();
+  expect(engine.synthesize).toHaveBeenCalledWith("朝", 2, expect.any(AbortSignal), { pitchScale: 0.1 });
+  expect(editor.get('[role="status"]').text()).toMatch(/1行目.*再生中/);
+  expect(editor.findAll(".voice button:disabled").map(b => b.text()))
+    .toEqual(expect.arrayContaining(["再生", "連続再生", "WAV 書き出し"]));
+
+  audio.dispatchEvent(new Event("ended"));
+  await flushPromises();
+  expect(revokeURL).toHaveBeenCalledOnce();
+  expect(play).toHaveBeenCalledTimes(2);
+  expect(engine.synthesize).toHaveBeenNthCalledWith(2, "夜", 0, expect.any(AbortSignal), { speedScale: 1.5 });
+  expect(editor.get('[role="status"]').text()).toMatch(/3行目.*再生中/);
+  expect(target.element.value).toBe("1");
+
+  audio.dispatchEvent(new Event("ended"));
+  await flushPromises();
+  expect(engine.synthesize).toHaveBeenCalledTimes(2);
+  expect(pause).toHaveBeenCalledTimes(2);
+  expect(revokeURL).toHaveBeenCalledTimes(2);
+  expect(editor.get('[role="status"]').text()).toBe("");
+  expect(target.element.value).toBe("1");
+  editor.unmount();
+});
+
+test("空欄からも連続再生でき、再生中の停止で音声を解放し次の行へ進まない", async () => {
+  const { editor, click, target, engine, audio, pause, revokeURL } = await setupSequence(["", "昼", "夜"]);
+  await target.setValue("1");
+  await click("連続再生");
+  expect(engine.synthesize).toHaveBeenCalledWith("昼", 0, expect.any(AbortSignal), undefined);
+  await click("停止");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(revokeURL).toHaveBeenCalledOnce();
+  audio.dispatchEvent(new Event("ended"));
+  await flushPromises();
+  expect(engine.synthesize).toHaveBeenCalledOnce();
+  editor.unmount();
+});
+
+test.each(["合成", "再生"])("連続再生で %s に失敗した行を表示し、次の行へ進まない", async stage => {
+  const { editor, click, target, engine, audio, revokeURL } = await setupSequence(["朝", "昼", "夜"]);
+  await target.setValue("2");
+  if (stage === "合成") engine.synthesize.mockRejectedValueOnce(new Error());
+  await click("連続再生");
+  if (stage === "再生") audio.dispatchEvent(new Event("error"));
+  audio.dispatchEvent(new Event("ended"));
+  await flushPromises();
+  expect(engine.synthesize).toHaveBeenCalledOnce();
+  expect(engine.synthesize).toHaveBeenCalledWith("昼", 0, expect.any(AbortSignal), undefined);
+  expect(editor.get('[role="status"]').text()).toContain("2行目");
+  expect(editor.get('[role="status"]').text()).toContain(stage + "できません");
+  expect(revokeURL).toHaveBeenCalledTimes(stage === "再生" ? 1 : 0);
+  editor.unmount();
+});
+
+test.each(["停止", "編集", "行切替", "画面切替", "台本置換"])("連続再生の %s 後に合成が終わっても再開しない", async action => {
+  const { editor, click, target, engine, play, visible, wav } = await setupSequence(["朝", "昼", "夜"]);
+  await target.setValue("2");
+  let finish!: (audio: Blob) => void;
+  engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click("連続再生");
+  expect(editor.get('[role="status"]').text()).toMatch(/2行目.*合成中/);
+  switch (action) {
+    case "停止": await click("停止"); break;
+    case "編集": await editor.findAll("ol input")[1].setValue("午後"); break;
+    case "行切替": await target.setValue("1"); break;
+    case "画面切替": visible.value = false; await nextTick(); break;
+    case "台本置換":
+      chooseNewScript();
+      await click("テキスト読み込み");
+      expect(editor.get<HTMLInputElement>("ol input").element.value).toBe("新しい台本");
+      break;
+  }
+  expect(engine.synthesize.mock.calls[0][2]?.aborted).toBe(true);
+  finish(wav);
+  await flushPromises();
+  expect(play).not.toHaveBeenCalled();
+  expect(engine.synthesize).toHaveBeenCalledOnce();
   editor.unmount();
 });
