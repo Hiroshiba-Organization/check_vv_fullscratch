@@ -3,6 +3,7 @@ import {
 } from "../editor/editingData";
 import { isStyleId } from "../service/engineRequest";
 import { initialRange, maxOctave, minOctave, pitches, rowInRange, type PitchRange } from "../service/songPitch";
+import { checkBoundaries } from "../service/talkBoundary";
 import { talkParameters } from "../service/talkEngine";
 import { validTuning } from "../service/talkMora";
 
@@ -23,7 +24,7 @@ function singleLine(value: unknown): value is string {
 
 function validPhrase(value: unknown) {
   if (!record(value, ["moras", "accent", "initialAccent", "pause", "isInterrogative",
-    "moraData", "initialPauseLength", "pauseLength", "autoAccent"])) return false;
+    "moraData", "initialPauseLength", "pauseLength", "autoAccent", "sourceEnds"])) return false;
   const { moras, accent, initialAccent, pause, isInterrogative } = value;
   if (!Array.isArray(moras) || !moras.length || !moras.every(mora => singleLine(mora) && mora.length > 0)) return false;
   if (value.autoAccent && accent !== initialAccent) return false;
@@ -37,8 +38,10 @@ function validLine(line: unknown): line is SavedLine {
   if (!record(line, ["text", "styleId", "adjustments", "accents"]) || !singleLine(line.text)) return false;
   if (line.styleId !== undefined && !isStyleId(line.styleId)) return false;
   const accents = line.accents;
-  if (accents !== undefined && (!line.text.trim() || !Array.isArray(accents) ||
-      !accents.length || !accents.every(validPhrase))) return false;
+  if (accents !== undefined) {
+    if (!line.text.trim() || !Array.isArray(accents) || !accents.length || !accents.every(validPhrase)) return false;
+    checkBoundaries(accents);
+  }
   const changes = line.adjustments;
   if (changes === undefined) return true;
   if (!record(changes, adjustmentKeys)) return false;
