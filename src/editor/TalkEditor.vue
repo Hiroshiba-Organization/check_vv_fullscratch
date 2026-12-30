@@ -2,9 +2,58 @@
 import { nextTick, onUnmounted, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
+import { createTalkText, downloadTalkText, exceedsImportLimit, readTalkText } from "./talkText";
 
 let nextId = 1;
 const lines = ref([{ id: 0, text: "" }]);
+
+const reading = ref(false);
+const fileMessage = ref("");
+let editRevision = 0;
+
+function markEdited() {
+  editRevision++;
+}
+
+function saveText() {
+  const file = createTalkText(lines.value.map(line => line.text));
+  fileMessage.value = exceedsImportLimit(file, lines.value.length)
+    ? "書き出した台本は読み込み上限（1 MiB・1000 行）を超えています。"
+    : "";
+  downloadTalkText(file);
+}
+
+function chooseText() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".txt,text/plain";
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (file) loadText(file);
+  };
+  input.click();
+}
+
+async function loadText(file: File) {
+  const revision = editRevision;
+  reading.value = true;
+  fileMessage.value = "";
+  try {
+    const texts = await readTalkText(file);
+    if (revision !== editRevision) {
+      fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
+      return;
+    }
+    const hasContent = lines.value.length > 1 || lines.value[0].text !== "";
+    if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
+    lines.value = texts.map(text => ({ id: nextId++, text }));
+    await focusLine(0);
+  } catch (error) {
+    fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
+  } finally {
+    reading.value = false;
+  }
+}
 
 async function focusLine(index: number) {
   await nextTick();
@@ -12,11 +61,13 @@ async function focusLine(index: number) {
 }
 
 function addAfter(index: number) {
+  markEdited();
   lines.value.splice(index + 1, 0, { id: nextId++, text: "" });
   return focusLine(index + 1);
 }
 
 function remove(index: number) {
+  markEdited();
   if (lines.value.length === 1) {
     lines.value[0].text = "";
   } else {
@@ -43,9 +94,16 @@ function onKeydown(event: KeyboardEvent, index: number) {
     <header>
       <h1>トーク</h1>
       <span aria-live="polite">{{ lines.length }} 行</span>
+      <div class="text-files">
+        <button :disabled="reading" @click="chooseText">
+          {{ reading ? "読み込み中…" : "テキスト読み込み" }}
+        </button>
+        <button @click="saveText">テキスト書き出し</button>
+      </div>
     </header>
-    <p>Enter で次の行を追加できます。入力内容は保存されません。</p>
-    <ol>
+    <p>Enter で次の行を追加できます。入力内容は自動保存されません。</p>
+    <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
+    <ol @input="markEdited" @compositionstart="markEdited">
       <li v-for="(line, index) in lines" :key="line.id">
         <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
         <input
@@ -60,3 +118,23 @@ function onKeydown(event: KeyboardEvent, index: number) {
     </ol>
   </main>
 </template>
+
+<style scoped>
+header {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.text-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 6px auto;
+}
+
+.text-files button {
+  width: auto;
+  padding: 0 10px;
+  font-size: 14px;
+}
+</style>
