@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ShortcutRegistry } from "../base/shortcuts";
 import { installWorkbenchPlugins, type WorkbenchPlugin } from "./plugins";
 import { projectShortcuts } from "./projectShortcuts";
+import ShortcutSettings from "./ShortcutSettings.vue";
 import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
 import { downloadBlob } from "../editor/downloadBlob";
@@ -16,6 +17,7 @@ const props = defineProps<{
 }>();
 const engines = createEngineServices(props.engineFactories);
 const songEnabled = import.meta.env.VITE_ENABLE_SONG === "true";
+const shortcutSettingsEnabled = import.meta.env.VITE_ENABLE_SHORTCUT_SETTINGS === "true";
 const showSong = ref(false);
 const project = ref({ lines: newLines(), song: newSong() });
 const projectKey = ref(0);
@@ -76,16 +78,18 @@ function openFromShortcut() {
 }
 
 const toolbar = ref<HTMLElement>();
+const isMac = navigator.platform.startsWith("Mac");
 const shortcuts = new ShortcutRegistry();
 const uninstall = installWorkbenchPlugins(
   shortcuts,
-  { engines, isMac: navigator.platform.startsWith("Mac") },
+  { engines, isMac },
   [projectShortcuts(save, openFromShortcut), ...(props.plugins ?? [])],
 );
+const activeShortcuts = shallowRef(shortcuts);
 
 function onKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-  const action = shortcuts.get(event);
+  const action = activeShortcuts.value.get(event);
   if (!action) return;
   const target = event.target instanceof Element ? event.target : document.activeElement;
   if (target && target !== document.body && !toolbar.value?.parentElement?.contains(target)) return;
@@ -109,6 +113,12 @@ onUnmounted(() => {
     <div role="group" aria-label="編集データ（JSON）">
       <button :disabled="reading" @click="choose">{{ reading ? "読み込み中…" : "編集データを開く" }}</button>
       <button @click="save">編集データを保存</button>
+      <ShortcutSettings
+        v-if="shortcutSettingsEnabled"
+        :shortcuts="shortcuts"
+        :is-mac="isMac"
+        @apply="activeShortcuts = $event"
+      />
     </div>
   </div>
   <p v-if="message" role="alert">{{ message }}</p>

@@ -18,16 +18,17 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  localStorage.clear();
 });
 
-function setup(platform = "Win32") {
+function setup(platform = "Win32", plugins: WorkbenchPlugin[] = []) {
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   const choose = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
-  const app = mount(EditorWorkbench, { attachTo: document.body });
+  const app = mount(EditorWorkbench, { attachTo: document.body, props: { plugins } });
   return { app, choose };
 }
 
-function press(target: EventTarget, key: string, options: KeyboardEventInit) {
+function press(target: EventTarget, key: string, options: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
   target.dispatchEvent(event);
   return event.defaultPrevented;
@@ -168,4 +169,174 @@ test("追加プラグインは入力先のワークベンチのトーク・ソ�
   expect(request).not.toHaveBeenCalled();
   second.unmount();
   expect(press(window, "F8", {})).toBe(false);
+});
+
+const storageKey = "vv-fullscratch.projectShortcuts";
+
+async function settings(app: ReturnType<typeof setup>["app"]) {
+  const trigger = app.findAll("button").find(button => button.text() === "ショートカット設定")!;
+  (trigger.element as HTMLButtonElement).focus();
+  await trigger.trigger("click");
+  await flushPromises();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const [save, open] = dialog.querySelectorAll("select");
+  const click = async (label: string) => {
+    Array.from(dialog.querySelectorAll("button")).find(button => button.textContent === label)!.click();
+    await flushPromises();
+  };
+  return { trigger, dialog, save, open, click };
+}
+
+test("通常起動では設定も保存先へのアクセスもなく、既定のキーで保存する", () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", undefined);
+  const storage = vi.spyOn(window, "localStorage", "get");
+  const { app } = setup();
+  expect(app.text()).not.toContain("ショートカット設定");
+  expect(storage).not.toHaveBeenCalled();
+  expect(press(window, "s", { ctrlKey: true })).toBe(true);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  app.unmount();
+});
+
+test("設定中は履歴と保存・開くを実行せず、キャンセルと Escape で変更を破棄する", async () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+  const { app, choose } = setup();
+  const line = app.get<HTMLInputElement>("ol input");
+  await line.setValue("朝");
+  const { trigger, save, open, click } = await settings(app);
+  await vi.waitFor(() => expect(document.activeElement).toBe(save));
+  expect(save.value).toBe("Ctrl+S");
+  expect(open.value).toBe("Ctrl+O");
+  for (const key of ["s", "o", "z", "y"]) expect(press(save, key, { ctrlKey: true })).toBe(true);
+  expect(press(trigger.element, "z", { ctrlKey: true })).toBe(true);
+  press(open, "F9");
+  await click("キャンセル");
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger.element));
+  expect(line.element.value).toBe("朝");
+  expect(downloadBlob).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+  const again = await settings(app);
+  expect(again.save.value).toBe("Ctrl+S");
+  expect(again.open.value).toBe("Ctrl+O");
+  press(again.save, "F8");
+  press(again.save, "Escape");
+  await flushPromises();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(press(line.element, "F8")).toBe(false);
+  expect(press(line.element, "z", { ctrlKey: true })).toBe(true);
+  await flushPromises();
+  expect(line.element.value).toBe("");
+  app.unmount();
+});
+
+test("割り当てだけを保存してトーク・ソングで共用し、再起動後にも変更や初期化ができる", async () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+  vi.stubEnv("VITE_ENABLE_SONG", "true");
+  const { app, choose } = setup("MacIntel");
+  const line = app.get("ol input");
+  await line.setValue("朝");
+  const { save, open, click } = await settings(app);
+  expect(save.value).toBe("Meta+S");
+  for (const option of Array.from(save.options)) {
+    expect(["Meta+S", "Meta+O", "F2", "F8", "F9"]).toContain(option.value);
+  }
+  press(save, "F8", { isComposing: true });
+  press(save, "F8", { keyCode: 229 });
+  press(save, "F8", { shiftKey: true });
+  press(save, "d", { metaKey: true });
+  await flushPromises();
+  expect(save.value).toBe("Meta+S");
+  press(save, "o", { metaKey: true });
+  open.value = "F9";
+  open.dispatchEvent(new Event("change", { bubbles: true }));
+  await click("適用");
+  expect(localStorage.length).toBe(1);
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ save: "Meta+O", open: "F9" });
+  expect(press(line.element, "s", { metaKey: true })).toBe(false);
+  expect(press(line.element, "o", { metaKey: true })).toBe(true);
+  await app.get("nav button:last-child").trigger("click");
+  const note = app.get("td button").element;
+  expect(press(note, "F9", { isComposing: true })).toBe(false);
+  expect(press(note, "F9", { repeat: true })).toBe(true);
+  expect(press(note, "F9")).toBe(true);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  expect(choose).toHaveBeenCalledOnce();
+  app.unmount();
+
+  choose.mockClear();
+  const second = setup("MacIntel");
+  const input = second.app.get("ol input").element;
+  expect(press(input, "F9")).toBe(true);
+  const again = await settings(second.app);
+  expect(again.save.value).toBe("Meta+O");
+  expect(again.open.value).toBe("F9");
+  await again.click("既定に戻す");
+  await again.click("適用");
+  expect(press(input, "F9")).toBe(false);
+  expect(press(input, "o", { metaKey: true })).toBe(true);
+  expect(second.choose).toHaveBeenCalledTimes(2);
+  second.app.unmount();
+});
+
+test("プラグインは一度だけ準備し、重複・競合・書き込み失敗のときは直前の設定を使う", async () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+  const action = vi.fn();
+  const plugin = vi.fn<WorkbenchPlugin>(() => [["F8", action]]);
+  const { app, choose } = setup("Win32", [plugin]);
+  const first = await settings(app);
+  press(first.save, "F2");
+  await first.click("適用");
+  const { dialog, open, click } = await settings(app);
+  for (const key of ["F2", "F8"]) {
+    press(open, key);
+    await click("適用");
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(/登録済み/);
+  }
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error(); });
+  press(open, "F9");
+  await click("適用");
+  expect(write).toHaveBeenCalledOnce();
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(/保存できません/);
+  await click("キャンセル");
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ save: "F2", open: "Ctrl+O" });
+  const line = app.get("ol input").element;
+  expect(press(line, "F9")).toBe(false);
+  expect(press(line, "F2")).toBe(true);
+  expect(press(line, "o", { ctrlKey: true })).toBe(true);
+  expect(press(line, "F8")).toBe(true);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  expect(choose).toHaveBeenCalledOnce();
+  expect(action).toHaveBeenCalledOnce();
+  expect(plugin).toHaveBeenCalledOnce();
+  app.unmount();
+});
+
+test.each(["{", "null", ...["Enter", "Ctrl+Z", "Ctrl+D", "F8", "F9", "toString"].map(
+  save => JSON.stringify({ save, open: "F9" }),
+)])(
+  "破損・対象外・重複・プラグインとの競合（%s）があれば両方とも既定に戻す", raw => {
+    vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+    localStorage.setItem(storageKey, raw);
+    const plugin = vi.fn<WorkbenchPlugin>(() => [["F8", vi.fn()]]);
+    const { app } = setup("Win32", [plugin]);
+    expect(app.get('[role="alert"]').text()).toContain("既定");
+    const line = app.get("ol input").element;
+    expect(press(line, "s", { ctrlKey: true })).toBe(true);
+    expect(press(line, "o", { ctrlKey: true })).toBe(true);
+    expect(press(line, "F9")).toBe(false);
+    expect(plugin).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(storageKey)).toBe(raw);
+    app.unmount();
+  },
+);
+
+test("保存先を利用できない場合でも起動して既定のキーを使える", () => {
+  vi.stubEnv("VITE_ENABLE_SHORTCUT_SETTINGS", "true");
+  vi.spyOn(window, "localStorage", "get").mockImplementation(() => { throw new Error(); });
+  const { app } = setup();
+  expect(app.get('[role="alert"]').text()).toContain("既定");
+  expect(press(window, "s", { ctrlKey: true })).toBe(true);
+  expect(downloadBlob).toHaveBeenCalledOnce();
+  app.unmount();
 });
