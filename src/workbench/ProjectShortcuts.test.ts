@@ -3,8 +3,14 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import { ShortcutRegistry } from "../base/shortcuts";
 import { downloadBlob } from "../editor/downloadBlob";
+import SongEditor from "../editor/SongEditor.vue";
+import TalkEditor from "../editor/TalkEditor.vue";
+import { createEngineServices } from "../service/engineServices";
+import { createSongEngine } from "../service/songEngine";
+import { createTalkEngine } from "../service/talkEngine";
 import EditorWorkbench from "./EditorWorkbench.vue";
-import { installProjectShortcuts } from "./projectShortcuts";
+import { installWorkbenchPlugins, type WorkbenchPlugin } from "./plugins";
+import { projectShortcuts } from "./projectShortcuts";
 
 vi.mock("../editor/downloadBlob", () => ({ downloadBlob: vi.fn() }));
 
@@ -99,16 +105,67 @@ test("入力先のワークベンチだけで開き、読み込み中の再度�
 
 test("「開く」の競合時は「保存」も登録せず、登録に成功した場合は両方を解除する", () => {
   const shortcuts = new ShortcutRegistry();
+  const context = { engines: createEngineServices(), isMac: false };
+  const install = () => installWorkbenchPlugins(shortcuts, context, [projectShortcuts(vi.fn(), vi.fn())]);
   const open = { key: "O", ctrlKey: true };
   const save = { key: "S", ctrlKey: true };
   const existing = vi.fn();
   const remove = shortcuts.register(open, existing);
-  expect(() => installProjectShortcuts(shortcuts, vi.fn(), vi.fn(), false)).toThrow(/登録済み/);
+  expect(install).toThrow(/登録済み/);
   expect(shortcuts.get(save)).toBeUndefined();
   expect(shortcuts.get(open)).toBe(existing);
   remove();
-  const dispose = installProjectShortcuts(shortcuts, vi.fn(), vi.fn(), false);
+  const dispose = install();
   dispose();
   expect(shortcuts.get(save)).toBeUndefined();
   expect(shortcuts.get(open)).toBeUndefined();
+});
+
+test("プラグイン同士の競合や準備中の例外があれば、先のプラグインのキーも登録しない", () => {
+  const shortcuts = new ShortcutRegistry();
+  const context = { engines: createEngineServices(), isMac: false };
+  const install = (last: WorkbenchPlugin) =>
+    installWorkbenchPlugins(shortcuts, context, [projectShortcuts(vi.fn(), vi.fn()), last]);
+  const save = { key: "S", ctrlKey: true };
+  const open = { key: "O", ctrlKey: true };
+  expect(() => install(() => [["F8", vi.fn()], [save, vi.fn()]])).toThrow(/登録済み/);
+  expect(shortcuts.get("F8")).toBeUndefined();
+  expect(shortcuts.get(save)).toBeUndefined();
+  expect(shortcuts.get(open)).toBeUndefined();
+  expect(() => install(() => { throw new Error("準備失敗"); })).toThrow("準備失敗");
+  expect(shortcuts.get(save)).toBeUndefined();
+  expect(shortcuts.get(open)).toBeUndefined();
+});
+
+test("追加プラグインは入力先のワークベンチのトーク・ソングとエンジンを共有する", async () => {
+  vi.stubEnv("VITE_ENABLE_SONG", "true");
+  const request = vi.fn<typeof fetch>();
+  const talk = vi.fn(() => createTalkEngine(request));
+  const song = vi.fn(() => createSongEngine(request));
+  const received = vi.fn();
+  const plugin: WorkbenchPlugin = ({ engines }) => [
+    ["F8", () => received(engines.talk)],
+    ["F9", () => received(engines.song)],
+  ];
+  const props = { plugins: [plugin], engineFactories: { talk, song } };
+  const first = mount(EditorWorkbench, { attachTo: document.body, props });
+  const second = mount(EditorWorkbench, { attachTo: document.body, props });
+  expect(talk).toHaveBeenCalledTimes(2);
+  expect(song).not.toHaveBeenCalled();
+  expect(press(second.get("ol input").element, "F8", {})).toBe(true);
+  expect(received.mock.calls[0][0]).toBe(second.getComponent(TalkEditor).props("engine"));
+  expect(received.mock.calls[0][0]).not.toBe(first.getComponent(TalkEditor).props("engine"));
+
+  await first.findAll("nav button").find(button => button.text() === "ソング")!.trigger("click");
+  expect(press(first.get('button[aria-label="C4・1マス目・空き"]').element, "F9", {})).toBe(true);
+  expect(received.mock.calls[1][0]).toBe(first.getComponent(SongEditor).props("engine"));
+  first.unmount();
+  expect(press(second.get("ol input").element, "F8", {})).toBe(true);
+  expect(received.mock.calls[2][0]).toBe(received.mock.calls[0][0]);
+  expect(received).toHaveBeenCalledTimes(3);
+  expect(talk).toHaveBeenCalledTimes(2);
+  expect(song).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+  second.unmount();
+  expect(press(window, "F8", {})).toBe(false);
 });
