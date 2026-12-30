@@ -40,3 +40,35 @@ test("句・モーラ・位置が不正な行は読み込まない", async () =>
   }
   expect(() => createProject([{ id: 0, text: " ", accents: [phrase] }], newSong())).toThrow("アクセント");
 });
+
+const mora = { vowel: "a", initialPitch: 4, initialVowelLength: 0.15 };
+const adjusted = {
+  ...phrase, accent: 1, autoAccent: true as const, initialPauseLength: 0.3, pauseLength: 0,
+  moraData: [
+    { ...mora, pitch: 6.5, vowelLength: 0 },
+    { vowel: "e", initialPitch: 5, initialVowelLength: 0.16, consonant: "m", initialConsonantLength: 0.07, consonantLength: 0 },
+  ],
+};
+
+test("自動の位置や未指定の長さと、音高や 0 秒の指定を区別して保存・復元する", async () => {
+  const lines = [{ id: 0, text: "雨、", accents: [adjusted] }];
+  expect((await readProject(createProject(lines, newSong()), false)).lines).toStrictEqual(lines);
+});
+
+test("モーラの数や指定対象、値の範囲と型が不正なファイルは受け付けない", async () => {
+  for (const change of [
+    { autoAccent: 1 }, { accent: 2 }, { moraData: null }, { moraData: [mora] }, { moraData: [null, mora] },
+    { pause: undefined }, { initialPauseLength: null }, { pauseLength: -0.01 }, { pauseLength: 1.01 },
+    ...[
+      { initialPitch: 0, pitch: 4 }, { pitch: "5" }, { pitch: 6.51 }, { pitch: 2.99 },
+      { consonantLength: 0 }, { consonant: "k", initialConsonantLength: 0.2, consonantLength: 0.301 },
+      { initialVowelLength: -1 }, { vowel: "" }, { vowelLength: -0.01 }, { vowelLength: 0.31 }, { extra: 1 },
+    ].map(values => ({ moraData: [{ ...mora, ...values }, mora] })),
+  ]) {
+    const talk = [{ text: "雨、", accents: [{ ...adjusted, ...change }] }];
+    const file = new Blob([JSON.stringify({ format: "vv-fullscratch", version: 1, talk })]);
+    await expect(readProject(file, false)).rejects.toThrow("モーラ");
+  }
+  const invalid = { ...adjusted, pauseLength: NaN };
+  expect(() => createProject([{ id: 0, text: "雨、", accents: [invalid] }], newSong())).toThrow("モーラ");
+});

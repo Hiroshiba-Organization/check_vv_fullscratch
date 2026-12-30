@@ -82,6 +82,11 @@ function adjust(values?: TalkAdjustments, key?: keyof TalkAdjustments) {
   replaceLine(selected.value, { ...line, adjustments: values }, key && `${line.id}:${key}`);
 }
 
+function adjustAccents(accents?: TalkLine["accents"], group?: string) {
+  const line = selectedLine.value;
+  replaceLine(selected.value, { ...line, accents }, group && `${line.id}:mora:${group}`);
+}
+
 const reading = ref<TalkFileFormat>();
 const fileMessage = ref("");
 let editRevision = 0;
@@ -216,7 +221,9 @@ function duplicateAfter(index: number) {
   const { text, styleId, adjustments, accents } = lines.value[index];
   return addAfter(index, {
     text, styleId, adjustments: adjustments && { ...adjustments },
-    accents: accents?.map(phrase => ({ ...phrase, moras: [...phrase.moras] })),
+    accents: accents?.map(phrase => ({
+      ...phrase, moras: [...phrase.moras], moraData: phrase.moraData?.map(mora => ({ ...mora })),
+    })),
   });
 }
 
@@ -326,7 +333,7 @@ function onBeforeInput(event: InputEvent, index: number) {
       :line-number="targetNumber"
       :can-load="canSpeak"
       @load="getAccents?.(selectedLine, $event)"
-      @change="replaceLine(selected, { ...selectedLine, accents: $event })"
+      @change="adjustAccents"
     />
     <p>
       Enter で次の行を追加できます。入力内容は自動保存されません。

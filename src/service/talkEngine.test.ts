@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { createTalkEngine, WavSizeLimitError } from "./talkEngine";
+import type { MoraSetting } from "./talkMora";
 
 const origin = "http://127.0.0.1:50021";
 const query = {
@@ -206,6 +207,10 @@ const me = { text: "メ", consonant: "m", consonant_length: 0.05, vowel: "e", vo
 const pause = { text: "、", vowel: "pau", vowel_length: 0.3, pitch: 0 };
 const rain = { moras: [a, me], accent: 1 };
 const reading = { moras: ["ア", "メ"], accent: 1 };
+const moraData = [
+  { vowel: "a", initialPitch: 4, initialVowelLength: 0.1 },
+  { vowel: "e", consonant: "m", initialPitch: 5, initialVowelLength: 0.2, initialConsonantLength: 0.05 },
+];
 
 test("同じ読みが続く行の後半だけを変更し、句全体の再計算結果を調整値と一緒に合成する", async () => {
   const first = { ...rain, pause_mora: { ...pause, extra: 1 } };
@@ -224,7 +229,10 @@ test("同じ読みが続く行の後半だけを変更し、句全体の再計�
   const signal = new AbortController().signal;
   const engine = createTalkEngine(request);
   const phrases = await engine.getAccentPhrases("雨、飴？", 2, signal);
-  expect(phrases).toEqual([{ ...reading, pause: "、" }, { ...reading, isInterrogative: true }]);
+  expect(phrases).toEqual([
+    { ...reading, moraData, pause: "、", initialPauseLength: 0.3 },
+    { ...reading, moraData, isInterrogative: true },
+  ]);
   phrases[1].accent = 2;
   const result = await engine.synthesize("雨、飴？", 2, signal, { speedScale: 1.2 }, phrases);
   expect(await result.arrayBuffer()).toEqual(await wav.arrayBuffer());
@@ -277,6 +285,15 @@ test("表示した位置に変更がなければ再計算せず、元のクエ�
   expect(request.mock.calls[1][1]?.body).toBe(body);
 });
 
+test("取得した句に保存できないモーラが一つでもあれば、読み全体を受け付けない", async () => {
+  const request = vi.fn<typeof fetch>();
+  const engine = createTalkEngine(request);
+  for (const invalid of [{ pitch: -1 }, { vowel: "" }, { consonant: " " }, { text: "メ\n" }]) {
+    request.mockResolvedValueOnce(Response.json([rain, { ...rain, moras: [a, { ...me, ...invalid }] }]));
+    await expect(engine.getAccentPhrases("雨飴", 1)).rejects.toThrow(/応答/);
+  }
+});
+
 test("取得した句や再計算結果に不整合があれば合成しない", async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json([{ ...rain, accent: 3 }]));
   const engine = createTalkEngine(request);
@@ -299,5 +316,85 @@ test("モーラの再計算中に中断した場合は合成しない", async ()
     });
   await expect(createTalkEngine(request).synthesize("飴", 1, controller.signal, undefined, [{ ...reading, accent: 2 }]))
     .rejects.toMatchObject({ name: "AbortError" });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test("再計算後に指定値だけを適用し、未指定の値とエンジン独自の情報を保持する", async () => {
+  const first = { ...rain, pause_mora: pause };
+  const original = { ...query, accent_phrases: [first, rain] };
+  const recalculated = {
+    ...first, accent: 2,
+    moras: [{ ...a, pitch: 5.5, vowel_length: 0.09 }, { ...me, consonant_length: 0.08, pitch: 4.8, extra: true }],
+  };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(original))
+    .mockResolvedValueOnce(Response.json([recalculated, rain]))
+    .mockResolvedValueOnce(new Response(wav));
+  const data: MoraSetting[] = [{ ...moraData[0], pitch: 6.5 }, { ...moraData[1], vowelLength: 0.3, consonantLength: 0 }];
+  const accents = [
+    { ...reading, accent: 2, pause: "、", initialPauseLength: 0.3, pauseLength: 0, moraData: data },
+    reading,
+  ];
+  const result = createTalkEngine(request).synthesize("雨、飴", 1, undefined, { volumeScale: 0.9 }, accents);
+  data[0].pitch = 3;
+  await result;
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual([{ ...first, accent: 2 }, rain]);
+  expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toEqual({
+    ...original, volumeScale: 0.9, accent_phrases: [{
+      ...recalculated,
+      moras: [{ ...recalculated.moras[0], pitch: 6.5 },
+        { ...recalculated.moras[1], vowel_length: 0.3, consonant_length: 0 }],
+      pause_mora: { ...pause, vowel_length: 0 },
+    }, rain],
+  });
+});
+
+test("モーラだけの調整では取得時と異なる自動位置を維持し、再計算せずに合成する", async () => {
+  const current = { ...rain, accent: 2, pause_mora: pause };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ ...query, accent_phrases: [current] }))
+    .mockResolvedValueOnce(new Response(wav));
+  await createTalkEngine(request).synthesize("雨、", 1, undefined, undefined, [{
+    ...reading, autoAccent: true, pause: "、", initialPauseLength: 0.3, pauseLength: 1,
+    moraData: [{ ...moraData[0], pitch: 3, vowelLength: 0 }, { ...moraData[1], consonantLength: 0.3 }],
+  }]);
+  expect(request.mock.calls[1][0]).toContain("/synthesis?");
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body)).accent_phrases).toEqual([{
+    ...current, pause_mora: { ...pause, vowel_length: 1 },
+    moras: [{ ...a, pitch: 3, vowel_length: 0 }, { ...me, consonant_length: 0.3 }],
+  }]);
+});
+
+test("無声の高さ、存在しない子音や無音、範囲外の指定では通信しない", async () => {
+  const request = vi.fn<typeof fetch>();
+  const engine = createTalkEngine(request);
+  for (const settings of [
+    { pitch: 2.99 }, { pitch: 6.51 }, { pitch: NaN }, { initialPitch: 0, pitch: 5 },
+    { vowelLength: -0.01 }, { vowelLength: 0.301 }, { consonantLength: 0.1 },
+  ]) {
+    await expect(engine.synthesize("雨", 1, undefined, undefined, [{
+      ...reading, moraData: [{ ...moraData[0], ...settings }, moraData[1]],
+    }])).rejects.toThrow("モーラ");
+  }
+  await expect(engine.synthesize("雨", 1, undefined, undefined, [{ ...reading, moraData, pauseLength: 0 }]))
+    .rejects.toThrow("モーラ");
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("同じ表記でも音素や指定対象が変われば合成せず再取得を案内する", async () => {
+  const edits = [{ ...reading, moraData: [moraData[0], { ...moraData[1], consonantLength: 0.2, pitch: 5 }] }];
+  for (const changed of [
+    { pitch: 0 }, { vowel: "E" }, { consonant: "k" }, { consonant_length: null },
+  ]) {
+    const current = { ...rain, moras: [a, { ...me, ...changed }] };
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...query, accent_phrases: [current] }));
+    await expect(createTalkEngine(request).synthesize("雨", 1, undefined, undefined, edits)).rejects.toThrow("取得し直し");
+    expect(request).toHaveBeenCalledOnce();
+  }
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ ...query, accent_phrases: [rain] }))
+    .mockResolvedValueOnce(Response.json([{ accent: 2, moras: [a, { ...me, pitch: 0 }] }]));
+  await expect(createTalkEngine(request).synthesize("雨", 1, undefined, undefined, [{ ...edits[0], accent: 2 }]))
+    .rejects.toThrow("取得し直し");
   expect(request).toHaveBeenCalledTimes(2);
 });

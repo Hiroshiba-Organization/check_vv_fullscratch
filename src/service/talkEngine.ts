@@ -1,5 +1,5 @@
 import { createEngineRequest, invalidResponse, isStyleId, readStyles, readWav, type EngineStyle } from "./engineRequest";
-import { applyAccents, checkedAccents, readAccentPhrases, readMoraData, type TalkAccentPhrase } from "./talkAccent";
+import { applyAccents, applyMoraEdits, checkedAccents, readAccentPhrases, readMoraData, type TalkAccentPhrase } from "./talkAccent";
 
 export { WavSizeLimitError } from "./engineRequest";
 export type { TalkAccentPhrase };
@@ -88,8 +88,9 @@ export function createTalkEngine(request: typeof fetch = fetch) {
         query.accent_phrases = await send(`/mora_data?speaker=${styleId}`,
           { ...post, body: JSON.stringify(phrases) }, response => readMoraData(response, phrases));
       }
+      const tuned = edits && applyMoraEdits(query.accent_phrases, edits);
       // 未調整ならエンジン独自の項目も含めて、応答をそのまま合成に渡す。
-      const synthesis = phrases || Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
+      const synthesis = phrases || tuned || Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
       return send(`/synthesis?speaker=${styleId}`, { ...post, body: synthesis },
         response => readWav(response, maxWavBytes, signal));
     },
