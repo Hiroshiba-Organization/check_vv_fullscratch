@@ -1,0 +1,41 @@
+name: マージキュー投入
+on:
+  status:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 再判定する PR 番号
+        required: true
+        type: string
+permissions:
+  statuses: read
+  actions: read
+  contents: write
+  pull-requests: write
+  issues: read
+jobs:
+  enqueue:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'status' && startsWith(github.event.context, 'ai-review/pr-') && github.event.state == 'success' && github.actor == 'Hiroshiba') ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 書き込み権限のあるジョブでは main のスクリプトだけを実行する。
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: node .github/scripts/queue.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_CONTEXT: ${{ github.event.context }}
+          PR_NUMBER: ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
