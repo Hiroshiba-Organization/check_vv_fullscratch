@@ -436,3 +436,36 @@ test("Chrome で入力欄内の選択文字をドラッグすると、行順を�
   await input.dragTo(input, { sourcePosition: { x: 14, y: 16 } });
   assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), ["CDAB", "次の行"]);
 });
+
+test("Chrome で複数行を貼り付け、Alt＋上で移動した行を E で WAV に書き出す", async t => {
+  const wav = silentWav(0.01);
+  const requests = [];
+  const page = await openEditor(t, (route, { pathname, searchParams }) => {
+    if (pathname === "/audio_query") requests.push([searchParams.get("text"), searchParams.get("speaker")]);
+    return respondToTalk(route, pathname, wav);
+  });
+  // Chrome の通常のコピーと貼り付けを使い、クリップボードへの追加の権限は与えない。
+  await page.locator("body").evaluate(body => {
+    const area = body.ownerDocument.createElement("textarea");
+    area.value = "朝\n昼";
+    body.append(area);
+    area.select();
+  });
+  await page.keyboard.press("Control+c");
+  await page.locator("body > textarea").evaluate(area => area.remove());
+  await page.getByRole("button", { name: "エンジンに接続" }).click();
+  await page.getByRole("combobox", { name: "話者とスタイル" }).selectOption("7");
+  const rows = page.getByRole("textbox", { name: /^\d+\s*行目$/ });
+  await rows.first().press("Control+v");
+  await rows.nth(1).waitFor();
+  assert.ok(await rows.nth(1).evaluate(isFocused));
+  await page.keyboard.press("Alt+ArrowUp");
+  assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), ["昼", "朝"]);
+  await page.keyboard.press("Escape");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("e")]);
+  assert.deepEqual(requests, [["昼", "7"]]);
+  assert.equal(download.suggestedFilename(), "1行目.wav");
+  assert.deepEqual(await readFile(await download.path()), wav);
+  await page.keyboard.press("Enter");
+  assert.ok(await rows.first().evaluate(isFocused));
+});

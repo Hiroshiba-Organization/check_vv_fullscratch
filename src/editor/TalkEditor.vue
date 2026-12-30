@@ -302,6 +302,9 @@ for (const bindings of [shortcuts, rowShortcuts]) {
 onUnmounted(shortcuts.register("Escape", index => field(index)?.closest("li")?.focus()));
 onUnmounted(rowShortcuts.registerAll([
   ["Enter", index => focusLine(position(index))],
+  ["e", index => {
+    if (index === selected.value && styles.value.length && canSpeak.value) synthesize(true);
+  }],
   [" ", () => togglePlayback(false)],
   [{ key: " ", shiftKey: true }, () => togglePlayback(true)],
 ]));
@@ -407,7 +410,7 @@ function onBeforeInput(event: InputEvent, index: number) {
           :class="dragClass(index)"
           :aria-current="styles.length && index === selected ? true : undefined"
           tabindex="-1"
-          aria-keyshortcuts="Enter Space Shift+Space Alt+ArrowUp Alt+ArrowDown"
+          aria-keyshortcuts="Enter E Space Shift+Space Alt+ArrowUp Alt+ArrowDown"
           @focus.self="selectLine(index)"
           @keydown.self="onKeydown($event, index, rowShortcuts)"
           @dragover="dragOver($event, index)"

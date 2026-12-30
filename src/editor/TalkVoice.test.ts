@@ -87,6 +87,43 @@ test("Esc で文章から行に移り、Space で再生・停止、Enter で元�
   editor.unmount();
 });
 
+test("行の E で 1 回だけ WAV を保存し、入力中・未接続・空白行・変換中や修飾キーでは実行しない", async () => {
+  const { editor, click, engine, download, wav } = setup(document.body);
+  const input = editor.get<HTMLInputElement>("ol input");
+  const row = editor.get("li");
+  await input.setValue("一行目");
+  await row.trigger("keydown", { key: "e" });
+  await click("エンジンに接続");
+  await input.trigger("keydown", { key: "e" });
+  await input.setValue("　");
+  await row.trigger("keydown", { key: "e" });
+  await input.setValue("夕方");
+  input.element.focus();
+  input.element.setSelectionRange(0, 2);
+  await input.trigger("keydown", { key: "Escape" });
+  for (const options of [{ repeat: true }, { ctrlKey: true }, { shiftKey: true }, { keyCode: 229 }]) {
+    await row.trigger("keydown", { key: "e", ...options });
+  }
+  await input.trigger("compositionstart");
+  await row.trigger("keydown", { key: "e" });
+  await input.trigger("compositionend");
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  let finish!: (wav: Blob) => void;
+  engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await row.trigger("keydown", { key: "e" });
+  await row.trigger("keydown", { key: "e" });
+  expect(engine.synthesize).toHaveBeenCalledOnce();
+  expect(engine.synthesize.mock.calls[0][0]).toBe("夕方");
+  finish(wav);
+  await flushPromises();
+  expect(download).toHaveBeenCalledOnce();
+  expect(download).toHaveBeenCalledWith("1行目.wav");
+  expect(document.activeElement).toBe(row.element);
+  await row.trigger("keydown", { key: "Enter" });
+  expect([input.element.selectionStart, input.element.selectionEnd]).toEqual([0, 2]);
+  editor.unmount();
+});
+
 test("Space は WAV の書き出し中には合成を止めない", async () => {
   const { editor, engine, click, wav, download } = setup();
   await editor.get("ol input").setValue("朝");
