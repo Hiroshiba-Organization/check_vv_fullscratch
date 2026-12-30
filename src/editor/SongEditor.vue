@@ -55,6 +55,37 @@ function remove(note: SongNote) {
 const roll = ref<HTMLTableElement>();
 const cursor = ref({ row: pitches.length - 1, step: 1 });
 
+const moves = [
+  { label: "1マス左へ", arrow: "←", rows: 0, steps: -1 },
+  { label: "半音上げる", arrow: "↑", rows: -1, steps: 0 },
+  { label: "半音下げる", arrow: "↓", rows: 1, steps: 0 },
+  { label: "1マス右へ", arrow: "→", rows: 0, steps: 1 },
+];
+
+function moveNote(move: typeof moves[number]) {
+  const note = selected.value;
+  if (!note) return;
+  const row = pitches.indexOf(note.pitch) + move.rows;
+  const start = note.start + move.steps;
+  const end = start + note.length;
+  if (row < 0 || row >= pitches.length) {
+    message.value = "音高の範囲（C4〜C5）を超えるため移動できません。";
+    return;
+  }
+  if (start < 1 || end > steps + 1) {
+    message.value = "ピアノロールの範囲を超えるため移動できません。";
+    return;
+  }
+  if (timeline.value.slice(start, end).some(other => other && other !== note)) {
+    message.value = "他の音符と重なるため移動できません。";
+    return;
+  }
+  note.pitch = pitches[row];
+  note.start = start;
+  cursor.value = { row, step: start };
+  message.value = "";
+}
+
 async function focusCursor() {
   await nextTick();
   roll.value?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
@@ -148,13 +179,23 @@ function cellLabel(pitch: string, step: number) {
     </div>
     <div class="properties">
       <template v-if="selected">
-        <strong>{{ selected.pitch }}・{{ selected.start }}マス目</strong>
+        <strong aria-live="polite" aria-atomic="true">{{ selected.pitch }}・{{ selected.start }}マス目</strong>
         <label>歌詞 <input v-model="selected.lyric" type="text" @compositionstart="stop"></label>
         <label>長さ
           <select v-model="selected.length">
             <option v-for="length in maxLength" :key="length" :value="length">{{ length }} マス</option>
           </select>
         </label>
+        <div class="moves" role="group" aria-label="音符の移動">
+          移動
+          <button
+            v-for="move in moves"
+            :key="move.label"
+            :aria-label="move.label"
+            :title="move.label"
+            @click="moveNote(move)"
+          >{{ move.arrow }}</button>
+        </div>
         <button class="remove" @click="selected && remove(selected)">音符を削除</button>
       </template>
       <span role="status">{{ message }}</span>
@@ -221,6 +262,8 @@ td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
 .voice select { max-width: 100%; }
 .voice input { flex: none; width: 5em; }
 .voice button:disabled { opacity: 0.55; cursor: default; }
+
+.moves { display: flex; align-items: center; gap: 4px; }
 
 input, select {
   border: 1px solid #aabbb0;

@@ -87,7 +87,25 @@ test("接続してから歌い方・歌声・テンポを選び、入力した�
   editor.unmount();
 });
 
-test.each(["停止", "歌詞", "削除", "歌声", "テンポ", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
+test("移動できないときは再生を続け、移動できたら停止し、次は新しい位置と音高で合成する", async () => {
+  const { editor, addNote, click, engine, pause, revokeURL } = setup();
+  await addNote();
+  await editor.get<HTMLSelectElement>(".properties select").setValue("2");
+  await click("エンジンに接続");
+  await click("再生");
+  await editor.get('button[aria-label="半音下げる"]').trigger("click");
+  expect(pause).not.toHaveBeenCalled();
+  await editor.get('button[aria-label="1マス右へ"]').trigger("click");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(revokeURL).toHaveBeenCalledWith("blob:歌声");
+  await editor.get('button[aria-label="半音上げる"]').trigger("click");
+  await click("再生");
+  expect(engine.synthesize).toHaveBeenCalledTimes(2);
+  expect(engine.synthesize.mock.calls[1][0]).toEqual([{ pitch: "C♯4", start: 3, length: 2, lyric: "あ" }]);
+  editor.unmount();
+});
+
+test.each(["停止", "歌詞", "削除", "移動", "歌声", "テンポ", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
   const { editor, addNote, click, engine, play, visible, download, wav } = setup();
   await click("エンジンに接続");
   await addNote();
@@ -99,6 +117,7 @@ test.each(["停止", "歌詞", "削除", "歌声", "テンポ", "画面切替"])
     case "停止": await click("停止"); break;
     case "歌詞": await editor.get('input[type="text"]').setValue("い"); break;
     case "削除": await editor.get("button.remove").trigger("click"); break;
+    case "移動": await editor.get('button[aria-label="半音上げる"]').trigger("click"); break;
     case "歌声": await editor.get<HTMLSelectElement>("#song-voice").setValue("3"); break;
     case "テンポ": await editor.get<HTMLInputElement>("#song-tempo").setValue("100"); break;
     case "画面切替": visible.value = false; await nextTick(); break;
