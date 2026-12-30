@@ -6,7 +6,7 @@
 
 - Hiroshiba が同一リポジトリから main に送った、競合のない公開中の通常 PR。
 - 同じリポジトリの Issue を `Closes #番号` などで関連付け、未解決のレビュー指摘がない。
-- ルートの `.compound-engineering/` 配下、`HUMAN-MESSAGE.md`、`compound.yaml`、`contract.yaml` は人が確認する。移動元を含めて一つでも該当する PR や、変更一覧や移動元が不完全な PR は自動投入しない。
+- ルートの `.compound-engineering` 自体とその配下、`HUMAN-MESSAGE.md`、`compound.yaml`、`contract.yaml` は人が確認する。移動元を含めて一つでも該当する PR や、変更一覧や移動元が不完全な PR は自動投入しない。
 - 現在のコミットに対する PR の Verify と「アプリの検証」が成功している。
 - 同じコミットの `ai-review/pr-番号` の最新ステータスが Hiroshiba による成功である。AGENTS.md の手順で afg の最新の独立レビュー結果を転記する。GitHub 側はこのアカウントを信頼するため、本人による手入力と自動転記の区別はできない。
 

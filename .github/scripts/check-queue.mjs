@@ -56,7 +56,7 @@ test("保護ファイルの混在、移動、移動元の欠落を除外する",
   assert.equal(reason(pr, [{ ...moved, previous_filename: ".github/AGENTS.md" }], run, review), undefined);
   assert.ok(reason(pr, [moved], run, review));
   for (const filename of [
-    ".compound-engineering/config.yaml", ".compound-engineering/AGENTS.md",
+    ".compound-engineering", ".compound-engineering/config.yaml", ".compound-engineering/AGENTS.md",
     "compound.yaml", "contract.yaml", "HUMAN-MESSAGE.md",
   ]) {
     assert.ok(reason(pr, [{ filename }], run, review), filename);
