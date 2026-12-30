@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId, watch } from "vue";
 import type { TalkAccentPhrase } from "../service/talkEngine";
+import { hasMoraEdits } from "../service/talkMora";
 import type { EditedAccent, TalkLine } from "./editingData";
+import TalkMoraPanel from "./TalkMoraPanel.vue";
 
 const props = defineProps<{ line: TalkLine; lineNumber: number; canLoad: boolean }>();
 const emit = defineEmits<{
   load: [receive: (phrases: TalkAccentPhrase[]) => void];
-  change: [accents?: EditedAccent[]];
+  change: [accents?: EditedAccent[], group?: string];
 }>();
 
 // 確認だけの読みはこの行を表示している間だけ保持し、保存や取り消しの対象から外す。
@@ -17,14 +19,31 @@ const group = useId();
 
 function load() {
   emit("load", result => {
-    preview.value = result.map(phrase => ({ ...phrase, initialAccent: phrase.accent }));
+    preview.value = result.map(phrase => ({
+      ...phrase, initialAccent: phrase.accent, autoAccent: phrase.moraData ? true : undefined,
+    }));
     if (props.line.accents) emit("change", undefined);
   });
 }
 
 function choose(index: number, accent: number) {
   // 保存した初期位置と、現在のエンジンが選ぶ位置は異なることがある。
-  emit("change", phrases.value.map((phrase, i) => i === index ? { ...phrase, accent } : phrase));
+  emit("change", phrases.value.map((phrase, i) => i === index ? { ...phrase, accent, autoAccent: undefined } : phrase));
+}
+
+function resetAccents() {
+  if (!phrases.value.some(hasMoraEdits)) return emit("change", undefined);
+  emit("change", phrases.value.map(phrase => ({ ...phrase, accent: phrase.initialAccent, autoAccent: true })));
+}
+
+function tune(index: number, edited: EditedAccent, group?: string) {
+  const next = phrases.value.map((phrase, i) => i === index ? edited : phrase);
+  if (next.every(phrase => phrase.autoAccent && !hasMoraEdits(phrase))) {
+    preview.value = next;
+    emit("change", undefined);
+  } else {
+    emit("change", next, group && `${index}:${group}`);
+  }
 }
 </script>
 
@@ -34,7 +53,11 @@ function choose(index: number, accent: number) {
       {{ line.accents ? "再取得して初期化" : "アクセント句を取得" }}
     </button>
     <template v-if="phrases.length">
-      <button :disabled="!line.accents" @click="emit('change', undefined)">アクセントを初期化</button>
+      <button :disabled="!line.accents?.some(phrase => !phrase.autoAccent)" @click="resetAccents">
+        アクセントを初期化
+      </button>
+      <span v-if="line.accents?.some(hasMoraEdits)">再取得すると高さ・長さの指定も解除されます。</span>
+      <span v-if="line.accents?.some(phrase => !phrase.moraData)">高さ・長さを調整するにはアクセント句を再取得してください。</span>
       <div class="phrases">
         <fieldset v-for="(phrase, index) in phrases" :key="index">
           <legend>{{ index + 1 }}句目</legend>
@@ -55,6 +78,12 @@ function choose(index: number, accent: number) {
               {{ index + 1 }}句目を初期化
             </button>
           </div>
+          <TalkMoraPanel
+            v-if="phrase.moraData"
+            :phrase="phrase"
+            :number="index + 1"
+            @change="(edited, group) => tune(index, edited, group)"
+          />
         </fieldset>
       </div>
     </template>
