@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onDeactivated, ref, shallowRef } from "vue";
 import type { TalkEngine, TalkStyle } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
+import { playWav } from "./playWav";
 
 export function useTalkVoice(engine: TalkEngine) {
   const styles = ref<TalkStyle[]>([]);
@@ -71,18 +72,7 @@ export function useTalkVoice(engine: TalkEngine) {
 
     const playbackError = () => fail("音声を再生できませんでした。");
     try {
-      const audio = new Audio();
-      const url = URL.createObjectURL(wav);
-      signal.addEventListener("abort", () => {
-        audio.onended = audio.onerror = null;
-        audio.pause();
-        audio.removeAttribute("src");
-        URL.revokeObjectURL(url);
-      }, { once: true });
-      audio.onended = stop;
-      audio.onerror = playbackError;
-      audio.src = url;
-      await audio.play();
+      await playWav(wav, signal, stop, playbackError);
       if (!signal.aborted) message.value = "再生中";
     } catch {
       playbackError();
