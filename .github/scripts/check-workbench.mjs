@@ -219,6 +219,59 @@ test("Chrome で保存と開くにキーを割り当て、再読み込み後も�
   assert.deepEqual(enginePaths, []);
 });
 
+test("Chrome でキーボードから割り当てを解除し、再読み込み後にトークとソングで新規作成する", async t => {
+  const { page, button } = await openWorkbench(t);
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("combobox", { name: "編集データを保存" });
+  const open = dialog.getByRole("combobox", { name: "編集データを開く" });
+  const create = dialog.getByRole("combobox", { name: "新規作成" });
+  const first = page.getByRole("textbox", { name: /^1\s*行目$/ });
+  await button("ショートカット設定").press("Enter");
+  await save.press("Home");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("F2");
+  assert.equal(await save.inputValue(), "");
+  assert.equal(await open.inputValue(), "");
+  assert.equal(await create.inputValue(), "F2");
+  await button("適用").press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+  await page.reload();
+
+  await first.fill("朝");
+  await Promise.all([page.waitForEvent("dialog").then(d => d.dismiss()), first.press("F2")]);
+  assert.equal(await first.inputValue(), "朝");
+  await button("ソング").click();
+  await button("C4・1マス目・空き").click();
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  await lyric.fill("あ");
+  await Promise.all([
+    page.waitForEvent("dialog").then(async confirmation => {
+      await confirmation.accept();
+      assert.match(confirmation.message(), /トークとソングの両方.*未保存.*履歴/);
+    }),
+    lyric.press("F2"),
+  ]);
+  await button("C4・1マス目・空き").waitFor();
+  assert.ok(await button("元に戻す").isDisabled());
+  await button("トーク").click();
+  assert.equal(await first.inputValue(), "");
+  assert.ok(await button("元に戻す").isDisabled());
+
+  await button("ショートカット設定").click();
+  assert.equal(await save.inputValue(), "");
+  assert.equal(await open.inputValue(), "");
+  await create.press("Home");
+  assert.equal(await create.inputValue(), "");
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+  await first.fill("次の台本");
+  page.once("dialog", confirmation => confirmation.accept());
+  await first.press("F2");
+  assert.equal(await first.inputValue(), "次の台本");
+});
+
 async function openProject(page, button, file, key) {
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
