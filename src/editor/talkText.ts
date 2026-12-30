@@ -62,7 +62,7 @@ async function voiceMatcher(voices?: VoiceImport) {
   const connected = speakerByStyle(voices.connected);
   const current = speakerByStyle(catalog.styles);
   return (voice: unknown, row: number) => {
-    const { engineId, speakerId, styleId } = isRecord(voice) ? voice : {};
+    const { engineId, speakerId, styleId }: Record<string, unknown> = isRecord(voice) ? voice : {};
     const speaker = uuid(speakerId);
     if (!engine || uuid(engineId) !== engine || !speaker || !isStyleId(styleId) ||
         connected.get(styleId) !== speaker || current.get(styleId) !== speaker) {

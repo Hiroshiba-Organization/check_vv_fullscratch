@@ -17,7 +17,6 @@ import { newLines, type TalkLine } from "./editingData";
 const props = defineProps<{ engine?: TalkEngine }>();
 const emit = defineEmits<{ edited: [] }>();
 const engine = props.engine ?? createTalkEngine();
-const getVoiceCatalog = import.meta.env.VITE_ENABLE_VVPROJ_VOICE === "true" ? engine.getVoiceCatalog?.bind(engine) : undefined;
 const { styles, active, playing, message, connect, getAccents, speak, playFrom, exportAll, stop } = useTalkVoice(engine);
 
 const lines = defineModel<TalkLine[]>({ default: () => reactive(newLines()) });
@@ -91,6 +90,8 @@ function adjustAccents(accents?: TalkLine["accents"], group?: string) {
 
 const reading = ref<TalkFileFormat>();
 const fileMessage = ref("");
+const getVoiceCatalog = import.meta.env.VITE_ENABLE_VVPROJ_VOICE === "true" ? engine.getVoiceCatalog?.bind(engine) : undefined;
+const canImportVoice = computed(() => !!getVoiceCatalog && styles.value.length > 0);
 let editRevision = 0;
 let voiceRequest: AbortController | undefined;
 
@@ -368,7 +369,7 @@ function onBeforeInput(event: InputEvent, index: number) {
           {{ reading === "vvproj-values" ? "取り込み中…" : ".vvproj から文章と調整値を取り込み" }}
         </button>
         <button
-          v-if="getVoiceCatalog && styles.length"
+          v-if="canImportVoice"
           :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj-voice')"
         >
           {{ reading === "vvproj-voice" ? "取り込み中…" : ".vvproj から文章・調整値・話者を取り込み" }}
@@ -412,7 +413,7 @@ function onBeforeInput(event: InputEvent, index: number) {
     />
     <p>
       Enter で次の行を追加できます。行番号のドラッグか Alt＋↑／↓ で並べ替えられます。入力内容は自動保存されません。
-      <span v-if="getVoiceCatalog && styles.length" id="project-scope">
+      <span v-if="canImportVoice" id="project-scope">
         話者を含める場合は全行の配役を接続先と照合します。アクセント・モーラの調整・ソングは取り込みません。
       </span>
       <span v-else id="project-scope">.vvproj から話者・アクセント・モーラの調整・ソングは取り込みません。</span>
