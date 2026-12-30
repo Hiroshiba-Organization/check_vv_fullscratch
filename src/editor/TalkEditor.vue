@@ -10,6 +10,7 @@ import TalkAccentPanel from "./TalkAccentPanel.vue";
 import TalkParameterPanel from "./TalkParameterPanel.vue";
 import TalkTextInput from "./TalkTextInput.vue";
 import { useEditHistory } from "./useEditHistory";
+import { useTalkLineDrag } from "./useTalkLineDrag";
 import { useTalkVoice } from "./useTalkVoice";
 import { newLines, type TalkLine } from "./editingData";
 
@@ -92,6 +93,7 @@ const fileMessage = ref("");
 let editRevision = 0;
 
 function markEdited() {
+  cancelDrag();
   editRevision++;
   beforeInput = undefined;
   emit("edited");
@@ -145,7 +147,7 @@ async function loadText(file: File, format: TalkFileFormat) {
   }
 }
 
-type Position = { index: number; start?: number; end?: number; direction?: "forward" | "backward" | "none" };
+type Position = { index: number; row?: boolean; start?: number; end?: number; direction?: "forward" | "backward" | "none" };
 type LineState = { index: number; lines: TalkLine[]; position: Position };
 const list = ref<HTMLOListElement>();
 let beforeInput: Position | undefined;
@@ -163,11 +165,12 @@ function position(index = selected.value): Position {
   };
 }
 
-async function focusLine({ index, start, end, direction }: Position) {
+async function focusLine({ index, row, start, end, direction }: Position) {
   selectLine(index);
   await nextTick();
   const input = field(index);
-  input?.focus();
+  if (row) input?.closest("li")?.focus();
+  else input?.focus();
   if (start !== undefined && end !== undefined) input?.setSelectionRange(start, end, direction);
 }
 
@@ -228,6 +231,24 @@ function onPaste(event: ClipboardEvent, index: number) {
   );
 }
 
+function moveLine(from: number, to: number) {
+  if (from === to || to < 0 || to >= lines.value.length) return;
+  const index = Math.min(from, to);
+  const before = lines.value.slice(index, Math.max(from, to) + 1);
+  const after = before.slice();
+  const [moved] = after.splice(from - index, 1);
+  after.splice(to - index, 0, moved);
+
+  const prior = position();
+  prior.row = document.activeElement === field(prior.index)?.closest("li");
+  const selectedId = selectedLine.value.id;
+  const selectedOffset = after.findIndex(line => line.id === selectedId);
+  const next = selectedOffset < 0 ? prior : { ...prior, index: index + selectedOffset };
+  edit({ index, lines: before, position: prior }, { index, lines: after, position: next });
+}
+
+const { startDrag, dragOver, dragLeave, dragClass, cancelDrag, dropLine } = useTalkLineDrag(moveLine);
+
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
   const next = index + 1;
   return edit(
@@ -266,6 +287,12 @@ onUnmounted(shortcuts.register({ key: "Delete", shiftKey: true }, remove));
 const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
 
 const rowShortcuts = new TalkShortcuts();
+for (const bindings of [shortcuts, rowShortcuts]) {
+  onUnmounted(bindings.registerAll([
+    [{ key: "ArrowUp", altKey: true }, index => moveLine(index, index - 1)],
+    [{ key: "ArrowDown", altKey: true }, index => moveLine(index, index + 1)],
+  ]));
+}
 onUnmounted(shortcuts.register("Escape", index => field(index)?.closest("li")?.focus()));
 onUnmounted(rowShortcuts.registerAll([
   ["Enter", index => focusLine(position(index))],
@@ -355,7 +382,7 @@ function onBeforeInput(event: InputEvent, index: number) {
       @change="adjustAccents"
     />
     <p>
-      Enter で次の行を追加できます。入力内容は自動保存されません。
+      Enter で次の行を追加できます。行番号のドラッグか Alt＋↑／↓ で並べ替えられます。入力内容は自動保存されません。
       <span id="project-scope">.vvproj から話者・アクセント・モーラの調整・ソングは取り込みません。</span>
     </p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
@@ -366,20 +393,30 @@ function onBeforeInput(event: InputEvent, index: number) {
         :values="selectedLine.adjustments"
         @adjust="adjust"
       />
-      <ol ref="list">
+      <ol ref="list" @dragover.prevent @drop.prevent="cancelDrag">
         <li
           v-for="(line, index) in lines"
           :key="line.id"
+          :class="dragClass(index)"
           :aria-current="styles.length && index === selected ? true : undefined"
           tabindex="-1"
-          aria-keyshortcuts="Enter Space Shift+Space"
+          aria-keyshortcuts="Enter Space Shift+Space Alt+ArrowUp Alt+ArrowDown"
           @focus.self="selectLine(index)"
           @keydown.self="onKeydown($event, index, rowShortcuts)"
+          @dragover="dragOver($event, index)"
+          @dragleave="dragLeave(index)"
+          @drop="dropLine($event, index)"
         >
-          <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
+          <Label
+            :for="`line-${line.id}`"
+            draggable="true"
+            title="ドラッグで行を移動"
+            @dragstart.self="startDrag($event, index, composing)"
+            @dragend="cancelDrag"
+          >{{ index + 1 }}<span>行目</span></Label>
           <TalkTextInput
             :id="`line-${line.id}`"
-            aria-keyshortcuts="Escape"
+            aria-keyshortcuts="Escape Alt+ArrowUp Alt+ArrowDown"
             :model-value="line.text"
             @update:model-value="changeText(index, $event)"
             @beforeinput="onBeforeInput($event, index)"
@@ -437,6 +474,18 @@ header {
 
 li[aria-current] { border-left-color: #58b740; }
 li:focus-visible { outline: 2px solid #247338; }
+li.drop-before { box-shadow: 0 -3px #247338; }
+li.drop-after { box-shadow: 0 3px #247338; }
+
+li label {
+  cursor: grab;
+  user-select: none;
+  padding: 6px 0;
+  border-radius: 4px;
+}
+
+li label:hover { background: #edf3ee; }
+li label:active { cursor: grabbing; }
 
 .history button, .text-files button, .voice button {
   width: auto;
