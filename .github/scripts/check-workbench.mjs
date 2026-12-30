@@ -41,6 +41,48 @@ async function openWorkbench(t) {
   return { page, button, enginePaths, texts, songRequests, frameQuery, songWav };
 }
 
+test("Chrome で画面ごとに編集をやり直し、取り消した歌詞の選択範囲だけを削除する", async t => {
+  const { page, button, enginePaths } = await openWorkbench(t);
+  const rows = page.getByRole("textbox", { name: /^\d+\s*行目$/ });
+  const texts = () => rows.evaluateAll(inputs => inputs.map(input => input.value));
+  await rows.first().fill("朝");
+  await rows.first().press("Enter");
+  await rows.nth(1).fill("昼");
+  await rows.nth(1).press("Shift+Delete");
+  assert.deepEqual(await texts(), ["朝"]);
+  await page.keyboard.press("Control+z");
+  assert.deepEqual(await texts(), ["朝", "昼"]);
+
+  await button("ソング").click();
+  await button("C4・1マス目・空き").click();
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  await lyric.fill("あ");
+  await lyric.press("Control+z");
+  assert.equal(await lyric.inputValue(), "");
+
+  await button("トーク").click();
+  assert.deepEqual(await texts(), ["朝", "昼"]);
+  await page.keyboard.press("Control+y");
+  assert.deepEqual(await texts(), ["朝"]);
+  await button("ソング").click();
+  assert.equal(await lyric.inputValue(), "");
+  await page.keyboard.press("Control+y");
+  assert.equal(await lyric.inputValue(), "あ");
+
+  await lyric.press("Control+a");
+  await page.keyboard.insertText("い");
+  assert.equal(await lyric.inputValue(), "い");
+  await page.keyboard.press("Control+z");
+  assert.equal(await lyric.inputValue(), "あ");
+  assert.deepEqual(await lyric.evaluate(input => [
+    input === input.ownerDocument.activeElement, input.selectionStart, input.selectionEnd,
+  ]), [true, 0, 1]);
+  await page.keyboard.press("Delete");
+  assert.equal(await lyric.inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: "音符を削除" }).count(), 1);
+  assert.deepEqual(enginePaths, []);
+});
+
 test("Chrome でトークとソングを行き来し、編集した台本を連続再生して歌声を保存する", async t => {
   const { page, button, texts, songRequests, frameQuery, songWav } = await openWorkbench(t);
 
