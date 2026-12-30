@@ -78,6 +78,7 @@ let editRevision = 0;
 
 function markEdited() {
   editRevision++;
+  beforeInput = undefined;
   emit("edited");
   stop();
 }
@@ -136,7 +137,8 @@ const composing = ref(false);
 let beforeInput: Position | undefined;
 
 function field(index: number) {
-  return list.value?.querySelector<HTMLInputElement>(`#line-${lines.value[index].id}`);
+  const line = lines.value[index];
+  if (line) return list.value?.querySelector<HTMLInputElement>(`#line-${line.id}`);
 }
 
 function position(index = selected.value): Position {
@@ -168,18 +170,21 @@ const { record, clear, endGroup, canUndo, canRedo, undo, redo } = useEditHistory
   focusLine(to.position);
 });
 
-function replaceLine(index: number, line: TalkLine, group?: string, prior = position(), next = prior) {
-  const from = { index, line: lines.value[index], position: prior };
-  const to = { index, line, position: next };
+function edit(from: LineState, to: LineState, group?: string) {
   record(from, to, group);
   apply(from, to);
+  if (from.line?.id !== to.line?.id) return focusLine(to.position);
+}
+
+function replaceLine(index: number, line: TalkLine, group?: string, prior = position(), next = prior) {
+  edit({ index, line: lines.value[index], position: prior }, { index, line, position: next }, group);
 }
 
 function startComposition(index: number) {
   composing.value = true;
-  beforeInput = position(index);
   endGroup();
   markEdited();
+  beforeInput = position(index);
 }
 
 function changeText(index: number, text: string) {
@@ -191,11 +196,11 @@ function changeText(index: number, text: string) {
 }
 
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
-  const from = { index: index + 1, position: position() };
-  const to = { index: index + 1, line: { ...content, id: nextId++ }, position: { index: index + 1 } };
-  record(from, to);
-  apply(from, to);
-  return focusLine(to.position);
+  const next = index + 1;
+  return edit(
+    { index: next, position: position() },
+    { index: next, line: { ...content, id: nextId++ }, position: { index: next } },
+  );
 }
 
 function duplicateAfter(index: number) {
@@ -204,13 +209,12 @@ function duplicateAfter(index: number) {
 }
 
 function remove(index: number) {
-  const from = { index, line: lines.value[index], position: position() };
   const line = lines.value.length === 1 ? { id: nextId++, text: "" } : undefined;
   const next = line ? 0 : Math.min(index, lines.value.length - 2);
-  const to = { index, line, position: { index: next } };
-  record(from, to);
-  apply(from, to);
-  return focusLine(to.position);
+  return edit(
+    { index, line: lines.value[index], position: position() },
+    { index, line, position: { index: next } },
+  );
 }
 
 const isMac = navigator.platform.startsWith("Mac");
