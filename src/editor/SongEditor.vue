@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onDeactivated, reactive, ref, toRefs, type Ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, toRefs, type Ref } from "vue";
 import { Label } from "reka-ui";
 import { createSongEngine, type SongEngine, type SongNote } from "../service/songEngine";
 import { initialRange, maxOctave, minOctave, octaveRow, octaveSize, pitches, rowInRange } from "../service/songPitch";
@@ -7,6 +7,7 @@ import { useSongVoice } from "./useSongVoice";
 import { useSongImport } from "./useSongImport";
 import { useEditHistory } from "./useEditHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
+import { copyNote, pastedNote } from "./songClipboard";
 import { maxMeasures, newSong, stepsPerMeasure, type SongData } from "./editingData";
 
 const song = defineModel<SongData>({ default: () => reactive(newSong()) });
@@ -216,23 +217,24 @@ const moves = [
   { label: "1マス右へ", arrow: "→", rows: 0, steps: 1 },
 ];
 
+function placementError(row: number, start: number, length: number, moving?: SongNote) {
+  if (!rowInRange(row, pitchRange.value)) {
+    const { low, high } = pitchRange.value;
+    return `音高の範囲（C${low}〜C${high}）を超えるため`;
+  }
+  const end = start + length;
+  if (start < 1 || end > totalSteps.value + 1) return "ピアノロールの範囲を超えるため";
+  if (timeline.value.slice(start, end).some(other => other && other !== moving)) return "他の音符と重なるため";
+}
+
 function moveNote(move: typeof moves[number]) {
   const note = selected.value;
   if (!note) return;
   const row = pitches.indexOf(note.pitch) + move.rows;
   const start = note.start + move.steps;
-  const end = start + note.length;
-  if (!rowInRange(row, pitchRange.value)) {
-    const { low, high } = pitchRange.value;
-    message.value = `音高の範囲（C${low}〜C${high}）を超えるため移動できません。`;
-    return;
-  }
-  if (start < 1 || end > totalSteps.value + 1) {
-    message.value = "ピアノロールの範囲を超えるため移動できません。";
-    return;
-  }
-  if (timeline.value.slice(start, end).some(other => other && other !== note)) {
-    message.value = "他の音符と重なるため移動できません。";
+  const reason = placementError(row, start, note.length, note);
+  if (reason) {
+    message.value = reason + "移動できません。";
     return;
   }
   edit(() => {
@@ -242,6 +244,63 @@ function moveNote(move: typeof moves[number]) {
   });
   message.value = "";
 }
+
+function pasteNote(data: DataTransfer | null) {
+  const note = pastedNote(data, cursor.value.step);
+  if (!note) {
+    message.value = "このエディタでコピーした 16 KiB 以下の音符を 1 つ貼り付けてください。";
+    return;
+  }
+  const row = pitches.indexOf(note.pitch);
+  const reason = placementError(row, note.start, note.length);
+  if (reason) {
+    message.value = reason + "貼り付けられません。";
+    return;
+  }
+  try {
+    props.checkImport?.({ ...song.value, notes: [...notes.value, note] });
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : "音符を貼り付けられません。";
+    return;
+  }
+  edit(() => {
+    notes.value.push(note);
+    selected.value = timeline.value[note.start];
+    setCursor(row, note.start);
+  });
+  message.value = "";
+  focusCursor();
+}
+
+function onClipboard(event: ClipboardEvent) {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLButtonElement) || !roll.value?.contains(focused) ||
+      composing.value || event.defaultPrevented || !event.cancelable || document.getSelection()?.isCollapsed === false) return;
+  if (event.type === "paste") {
+    event.preventDefault();
+    pasteNote(event.clipboardData);
+    return;
+  }
+  const note = selected.value;
+  // スクリプトが生成した切り取りイベントでは OS のクリップボードが更新されない。
+  if (!note || (event.type === "cut" && !event.isTrusted)) return;
+  if (!copyNote(event.clipboardData, note)) {
+    message.value = "音符を書き出せません。歌詞の長さ（音符全体で 16 KiB まで）とクリップボードを確認してください。";
+    return;
+  }
+  event.preventDefault();
+  if (event.type === "cut") remove(note);
+  else message.value = "音符をコピーしました。";
+}
+
+// 文字入力欄以外ではフォーカス中のボタンや body に届く場合がある。
+const clipboardEvents = ["copy", "cut", "paste"] as const;
+onMounted(() => {
+  for (const type of clipboardEvents) document.addEventListener(type, onClipboard);
+});
+onBeforeUnmount(() => {
+  for (const type of clipboardEvents) document.removeEventListener(type, onClipboard);
+});
 
 async function focusCursor() {
   await nextTick();
