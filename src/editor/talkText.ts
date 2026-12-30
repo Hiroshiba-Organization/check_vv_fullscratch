@@ -1,7 +1,7 @@
 import { checkedAdjustments } from "../service/talkEngine";
+import { isRecord, readUtf8, readVvproj } from "./readFile";
 
 const maxBytes = 1024 * 1024;
-const maxProjectBytes = 16 * maxBytes;
 const maxLines = 1000;
 
 export type TalkFileFormat = "text" | "vvproj" | "vvproj-values";
@@ -36,18 +36,7 @@ export function prepareTalkPaste(text: string, lines: readonly { text: string }[
   return { pasted, replaceEmpty, start };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function projectLines(source: string, withAdjustments: boolean) {
-  let project: unknown;
-  try {
-    project = JSON.parse(source);
-  } catch {
-    throw new Error("JSON を読み取れません。VOICEVOX の .vvproj ファイルを選択してください。");
-  }
-
+function projectLines(project: unknown, withAdjustments: boolean) {
   // 旧形式ではトークの項目がルートにある。
   const talk = isRecord(project) && "talk" in project ? project.talk : project;
   const { audioKeys, audioItems }: Record<string, unknown> = isRecord(talk) ? talk : {};
@@ -85,22 +74,9 @@ function projectLines(source: string, withAdjustments: boolean) {
 }
 
 export async function readTalkText(file: Blob, format: TalkFileFormat = "text") {
-  if (format !== "text") {
-    if (file.size > maxProjectBytes) throw new Error("16 MiB 以下のプロジェクトを選択してください。");
-  } else if (file.size > maxBytes) {
-    throw new Error("1 MiB 以下の台本を選択してください。");
-  }
-  const bytes = await file.arrayBuffer().catch(() => {
-    throw new Error("ファイルを読み込めませんでした。もう一度選択してください。");
-  });
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new Error("UTF-8 のファイルを選択してください。");
-  }
-  if (format !== "text") return projectLines(text, format === "vvproj-values");
-  const lines = splitLines(text);
+  if (format !== "text") return projectLines(await readVvproj(file), format === "vvproj-values");
+  if (file.size > maxBytes) throw new Error("1 MiB 以下の台本を選択してください。");
+  const lines = splitLines(await readUtf8(file));
   if (lines.length > maxLines) throw new Error("1000 行以下の台本を選択してください。");
   return lines.map(text => ({ text }));
 }

@@ -312,3 +312,121 @@ test("フォーカスが外れた後は最後に操作したワークベンチ�
   second.unmount();
   first.unmount();
 });
+
+const chooseSong = ".vvproj からソングを取り込み";
+const importTrack = "選んだトラックを取り込む";
+function songFile(lyric: string | null = null) {
+  return raw({
+    appVersion: "0.26.3",
+    talk: { audioKeys: ["x"], audioItems: { x: { text: "取り込まない" } } },
+    song: {
+      tpqn: 480, tempos: [{ position: 0, bpm: 110 }],
+      timeSignatures: [{ measureNumber: 1, beats: 4, beatType: 4 }],
+      trackOrder: ["b", "a"],
+      tracks: {
+        a: {
+          name: "低音", singer: { engineId: "別", styleId: 9 }, gain: 0.5, keyRangeAdjustment: 1,
+          notes: [{ id: "a", noteNumber: 36, position: 1920, duration: 240, lyric }],
+        },
+        b: { name: "空", notes: [] },
+      },
+    },
+  });
+}
+
+test("ソングを有効にして表示したときだけ .vvproj のトラックを取り込める", async () => {
+  const disabled = setup(false);
+  expect(disabled.app.text()).not.toContain(chooseSong);
+  disabled.app.unmount();
+  const { app, click } = setup();
+  expect(app.text()).not.toContain(chooseSong);
+  await click("ソング");
+  expect(app.text()).toContain(chooseSong);
+  app.unmount();
+});
+
+test("指定順でトラックを選んで確認し、台本と歌声の指定を保って取り消し・保存・再読込できる", async () => {
+  const { app, click, open, save, confirm, request } = setup();
+  await open(raw(project));
+  await app.get("ol input").setValue("保持");
+  await click("ソング");
+  confirm.mockClear();
+  await open(songFile(), chooseSong);
+  expect(app.findAll("#song-track option").map(option => option.text())).toEqual(["1. 空（0 音）", "2. 低音（1 音）"]);
+  expect(app.get(".song-import").text()).toMatch(/歌声.*ミキサー.*調整/);
+  await click(importTrack);
+  expect(app.get('[role="alert"]').text()).toContain("音符がありません");
+  expect(confirm).not.toHaveBeenCalled();
+  await app.get("#song-track").setValue("1");
+  confirm.mockReturnValueOnce(false);
+  await click(importTrack);
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/ソング.*2 番目.*110 BPM.*トーク/));
+  expect(app.get("td button.note").text()).toBe("あ");
+  await click(importTrack);
+  expect(app.find("#song-track").exists()).toBe(false);
+  expect(app.get(".properties strong").text()).toBe("C2・17マス目");
+  expect(app.get<HTMLInputElement>(".properties input").element.value).toBe("");
+  await click("元に戻す");
+  expect(app.get("td button.note").text()).toBe("あ");
+  await click("やり直す");
+  const saved = await save();
+  expect(JSON.parse(new TextDecoder().decode(saved))).toEqual({
+    ...project, talk: [{ ...talk[0], text: "保持" }, talk[1]],
+    song: {
+      ...song, measures: 2, pitchRange: { low: 2, high: 5 }, tempo: 110,
+      notes: [{ pitch: "C2", start: 17, length: 2, lyric: "" }],
+    },
+  });
+  await click("トーク");
+  await click("元に戻す");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
+  await open(saved);
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("保持");
+  await click("ソング");
+  await click("次の小節");
+  await click("低い音域へ");
+  await click("低い音域へ");
+  expect(app.get("td button.note").attributes("aria-label")).toBe("C2・17マス目・17マス目から2マス・歌詞なし");
+  expect(request).not.toHaveBeenCalled();
+  app.unmount();
+});
+
+test.each(["入力", "変換開始", "取り消し", "画面切替", "キャンセル"])("ソング取り込み中の%sを優先し、遅れた結果を破棄する", async action => {
+  const { app, click, open, confirm } = setup();
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  await app.get(".properties input").setValue("あ");
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }), chooseSong);
+  if (action === "入力") await app.get(".properties input").setValue("い");
+  if (action === "変換開始") await app.get(".properties input").trigger("compositionstart");
+  if (action === "取り消し") await click("元に戻す");
+  if (action === "画面切替") {
+    await click("トーク");
+    await click("ソング");
+  }
+  if (action === "キャンセル") await click("キャンセル");
+  finish(songFile());
+  await flushPromises();
+  expect(app.find("#song-track").exists()).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+  const expected = action === "入力" ? "い" : action === "取り消し" ? "" : "あ";
+  expect(app.get<HTMLInputElement>(".properties input").element.value).toBe(expected);
+  app.unmount();
+});
+
+test("選択中の編集や、専用形式で保存できない大きさの歌詞では取り込まない", async () => {
+  const { app, click, open, confirm } = setup();
+  await click("ソング");
+  await open(songFile(), chooseSong);
+  await app.get("td button").trigger("click");
+  expect(app.find("#song-track").exists()).toBe(false);
+  expect(app.get('[role="alert"]').text()).toContain("編集中");
+  await open(songFile("a".repeat(2 * 1024 * 1024)), chooseSong);
+  await app.get("#song-track").setValue("1");
+  await click(importTrack);
+  expect(app.get('[role="alert"]').text()).toContain("2 MiB");
+  expect(confirm).not.toHaveBeenCalled();
+  expect(app.get(".properties strong").text()).toBe("C5・1マス目");
+  app.unmount();
+});
