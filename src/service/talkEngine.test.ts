@@ -398,3 +398,77 @@ test("同じ表記でも音素や指定対象が変われば合成せず再取�
     .rejects.toThrow("取得し直し");
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+const combined = {
+  ...reading, sourceEnds: [{ length: 1, initialAccent: 1 }, { length: 1, initialAccent: 1 }], moraData,
+};
+
+test("分割・結合後の区切りと位置だけで再計算し、返却後に対応する音へ手動値を戻す", async () => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", "true");
+  try {
+    const first = { moras: [a], accent: 1 };
+    const second = { moras: [me], accent: 1, is_interrogative: true };
+    const current = { ...rain, accent: 2 };
+    const before = [{ ...rain, pause_mora: pause }, first, second, current, current];
+    const split = { moras: [me], accent: 1, pause_mora: pause };
+    const joined = { ...rain, is_interrogative: true };
+    const recalculated = { ...joined, moras: [a, { ...me, pitch: 4.4 }] };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...query, accent_phrases: before }))
+      .mockResolvedValueOnce(Response.json([first, split, recalculated, current, rain]))
+      .mockResolvedValueOnce(new Response(wav));
+    await createTalkEngine(request).synthesize("雨、飴？雨飴", 2, undefined, undefined, [
+      { accent: 1, moras: ["ア"], sourceEnds: [], moraData: [{ ...moraData[0], pitch: 5.2 }] },
+      {
+        accent: 1, moras: ["メ"], sourceEnds: [{ length: 2, initialAccent: 1 }],
+        pause: "、", initialPauseLength: 0.3, pauseLength: 0, moraData: [{ ...moraData[1], consonantLength: 0 }],
+      },
+      { ...combined, isInterrogative: true, moraData: [moraData[0], { ...moraData[1], vowelLength: 0.15 }] },
+      { ...reading, moraData, autoAccent: true },
+      { ...reading, moraData },
+    ]);
+    expect(request.mock.calls[1][0]).toBe(origin + "/mora_data?speaker=2");
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual([first, split, joined, current, rain]);
+    expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toEqual({
+      ...query, accent_phrases: [
+        { ...first, moras: [{ ...a, pitch: 5.2 }] },
+        { ...split, moras: [{ ...me, consonant_length: 0 }], pause_mora: { ...pause, vowel_length: 0 } },
+        { ...joined, moras: [a, { ...me, pitch: 4.4, vowel_length: 0.15 }] },
+        current, rain,
+      ],
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("取得時の区切り、読み、音素や句末が変わっていれば再計算にも合成にも進まない", async () => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", "true");
+  try {
+    const first = { moras: [a], accent: 1 };
+    const second = { moras: [me], accent: 1 };
+    for (const phrases of [
+      [rain], [first, first], [first, { ...second, moras: [{ ...me, consonant: "n" }] }],
+      [{ ...first, moras: [{ ...a, vowel: "A" }] }, second],
+      [{ ...first, pause_mora: pause }, second], [{ ...first, is_interrogative: true }, second],
+      [first, { ...second, pause_mora: pause }], [first, { ...second, is_interrogative: true }],
+    ]) {
+      const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...query, accent_phrases: phrases }));
+      await expect(createTalkEngine(request).synthesize("雨", 1, undefined, undefined, [combined])).rejects.toThrow("読み");
+      expect(request).toHaveBeenCalledOnce();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("区切り編集が無効なら指定を無視せず通信前に合成を断る", async () => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", "false");
+  try {
+    const request = vi.fn<typeof fetch>();
+    await expect(createTalkEngine(request).synthesize("雨", 1, undefined, undefined, [combined])).rejects.toThrow("有効");
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

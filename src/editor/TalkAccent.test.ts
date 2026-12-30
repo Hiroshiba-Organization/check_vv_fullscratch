@@ -4,6 +4,7 @@ import { reactive } from "vue";
 import { afterEach, expect, test, vi } from "vitest";
 import { AccentMismatchError } from "../service/talkAccent";
 import type { TalkAccentPhrase, TalkEngine } from "../service/talkEngine";
+import { editBoundary } from "./accentBoundary";
 import { downloadBlob } from "./downloadBlob";
 import type { TalkLine } from "./editingData";
 import { playWav } from "./playWav";
@@ -18,12 +19,13 @@ const reading = [
 ];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-function setup(initial: TalkLine[] = [{ id: 0, text: "雨、飴？" }]) {
+function setup(initial: TalkLine[] = [{ id: 0, text: "雨、飴？" }], attachTo?: HTMLElement) {
   const lines = reactive(initial);
   const engine = {
     listStyles: async () => [
@@ -34,7 +36,7 @@ function setup(initial: TalkLine[] = [{ id: 0, text: "雨、飴？" }]) {
     synthesize: vi.fn<TalkEngine["synthesize"]>().mockResolvedValue(new Blob(["wav"])),
     connectWaves: vi.fn<TalkEngine["connectWaves"]>().mockResolvedValue(new Blob(["waves"])),
   };
-  const editor = mount(TalkEditor, { props: { engine, modelValue: lines } });
+  const editor = mount(TalkEditor, { attachTo, props: { engine, modelValue: lines } });
   const button = (name: string) => editor.findAll("button").find(item => item.text() === name)!;
   async function click(name: string) {
     await button(name).trigger("click");
@@ -206,5 +208,93 @@ test("復元した指定で読みが合わなければ該当行を示し、再�
   await click("WAV 書き出し");
   expect(engine.synthesize).toHaveBeenLastCalledWith("雨、飴？", 0, expect.any(AbortSignal), undefined);
   expect(downloadBlob).toHaveBeenCalledOnce();
+  editor.unmount();
+});
+
+const detailed = {
+  moras: ["ア", "メ"], accent: 2,
+  moraData: [
+    { vowel: "a", initialPitch: 4, initialVowelLength: 0.1 },
+    { vowel: "e", consonant: "m", initialPitch: 5, initialVowelLength: 0.2 },
+  ],
+};
+
+test("分割で句末と手動値を後半に残し、位置だけを固定して操作を続けられる", async () => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", "true");
+  const { editor, engine, lines, click, accents } = setup(undefined, document.body);
+  engine.getAccentPhrases.mockResolvedValue([
+    { ...detailed, pause: "、", initialPauseLength: 0.3 }, { ...detailed, isInterrogative: true },
+  ]);
+  await click("エンジンに接続");
+  await click("アクセント句を取得");
+  expect(lines[0].accents).toBeUndefined();
+  await click("1句目の高さ・長さ");
+  await editor.get('[aria-label="1句目 2モーラ目 メ 高さ（ピッチ）"]').setValue("4.6");
+  await editor.get('[aria-label="1句目 句末の無音（秒）"]').setValue("0");
+  const tuned = lines[0].accents;
+  await editor.get('button[aria-label="1句目の1モーラ目の後で分割"]').trigger("click");
+  await flushPromises();
+  const split = lines[0].accents!;
+  expect(split[0].pause).toBeUndefined();
+  expect(split[0].pauseLength).toBeUndefined();
+  expect(split[1]).toMatchObject({ moras: ["メ"], moraData: [{ pitch: 4.6 }], pause: "、", pauseLength: 0 });
+  expect(accents()).toEqual(["1", "1", "auto"]);
+  expect(editor.findAll('input[type="radio"][value="auto"]')).toHaveLength(1);
+  expect(document.activeElement).toBe(editor.get('.phrases input[type="radio"]').element);
+  expect(editor.get<HTMLButtonElement>('[aria-label="2句目を次の句と結合"]').element.disabled).toBe(true);
+  await click("元に戻す");
+  expect(lines[0].accents).toEqual(tuned);
+  await click("やり直す");
+  expect(lines[0].accents).toEqual(split);
+  await editor.get('[aria-label="1句目を次の句と結合"]').trigger("click");
+  expect(lines[0].accents).toEqual(tuned);
+  await click("元に戻す");
+  await click("区切りを初期化");
+  expect(lines[0].accents).toEqual(tuned);
+  editor.unmount();
+});
+
+test("結合後に別の位置で分割しても取得時の区切りと固定・自動を復元できる", async () => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", "true");
+  const { editor, engine, lines, click, moras, accents } = setup();
+  engine.getAccentPhrases.mockResolvedValue([detailed, { ...detailed, isInterrogative: true }, detailed]);
+  await click("エンジンに接続");
+  await click("アクセント句を取得");
+  await moras()[0].setValue();
+  const fixed = lines[0].accents;
+  await editor.get('[aria-label="1句目を次の句と結合"]').trigger("click");
+  expect(accents()).toEqual(["1", "auto"]);
+  expect(lines[0].accents?.[0]).toMatchObject({ moras: ["ア", "メ", "ア", "メ"], isInterrogative: true });
+  expect(editor.get<HTMLButtonElement>('[aria-label="1句目を次の句と結合"]').element.disabled).toBe(true);
+  await editor.get('[aria-label="1句目の3モーラ目の後で分割"]').trigger("click");
+  expect(accents()).toEqual(["1", "1", "auto"]);
+  expect(lines[0].accents?.[0].isInterrogative).toBeUndefined();
+  expect(lines[0].accents?.[1].isInterrogative).toBe(true);
+  await click("区切りを初期化");
+  expect(lines[0].accents).toEqual(fixed);
+  await click("元に戻す");
+  await click("アクセントを初期化");
+  expect(lines[0].accents).toBeUndefined();
+  expect(accents()).toEqual(["2", "2", "2"]);
+  editor.unmount();
+});
+
+test("空の句ができる位置や無音・疑問形の直後には区切りを変更できない", () => {
+  const plain = { ...detailed, initialAccent: 2 };
+  const phrases = [{ ...plain, isInterrogative: true }, { ...plain, pause: "、", initialPauseLength: 0.2 }, plain];
+  for (const index of [0, 1, 2]) expect(editBoundary(phrases, { action: "join", index })).toBe(phrases);
+  for (const after of [-1, 0, 1.5, 2, 3]) {
+    expect(editBoundary(phrases, { action: "split", index: 0, after })).toBe(phrases);
+  }
+});
+
+test.each([undefined, "false", "1"])("フラグが %s のときは分割・結合を表示しない", async flag => {
+  vi.stubEnv("VITE_ENABLE_ACCENT_BOUNDARY", flag);
+  const { editor, engine, click } = setup();
+  engine.getAccentPhrases.mockResolvedValue([detailed, detailed]);
+  await click("エンジンに接続");
+  await click("アクセント句を取得");
+  expect(editor.text()).toContain("高さ・長さ");
+  expect(editor.text()).not.toMatch(/分割|結合|区切り/);
   editor.unmount();
 });
