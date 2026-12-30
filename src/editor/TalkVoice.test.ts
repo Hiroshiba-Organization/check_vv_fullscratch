@@ -11,7 +11,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup() {
+function setup(attachTo?: HTMLElement) {
   const wav = new Blob(["音声"], { type: "audio/wav" });
   const engine = {
     listStyles: vi.fn<TalkEngine["listStyles"]>().mockResolvedValue([
@@ -38,7 +38,7 @@ function setup() {
   const visible = ref(true);
   const editor = mount({
     render: () => h(KeepAlive, () => visible.value ? h(TalkEditor, { engine }) : null),
-  });
+  }, { attachTo });
   async function click(name: string) {
     const button = editor.findAll("button").find(b => b.text() === name);
     if (!button) throw new Error(name);
@@ -47,6 +47,60 @@ function setup() {
   }
   return { editor, visible, click, engine, audio, play, pause, createURL, revokeURL, download, wav };
 }
+
+test("Esc で文章から行に移り、Space で再生・停止、Enter で元の選択範囲に戻る", async () => {
+  const { editor, engine, click, play, pause } = setup(document.body);
+  const input = editor.get<HTMLInputElement>("ol input");
+  const row = editor.get("ol li");
+  const escape = () => input.trigger("keydown", { key: "Escape" });
+  await input.setValue("こんにちは");
+  input.element.focus();
+  await input.trigger("compositionstart");
+  await escape();
+  expect(document.activeElement).toBe(input.element);
+  await input.trigger("compositionend");
+  await escape();
+  expect(document.activeElement).toBe(row.element);
+  await row.trigger("keydown", { key: " " });
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await click("エンジンに接続");
+  input.element.focus();
+  input.element.setSelectionRange(1, 3, "backward");
+  await input.trigger("keydown", { key: " " });
+  await escape();
+  await row.trigger("keydown", { key: " ", repeat: true });
+  await row.trigger("keydown", { key: " ", ctrlKey: true });
+  await editor.get("ol button").trigger("keydown", { key: " " });
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await row.trigger("keydown", { key: " " });
+  await flushPromises();
+  expect(play).toHaveBeenCalledOnce();
+  await row.trigger("keydown", { key: " " });
+  expect(pause).toHaveBeenCalled();
+  await row.trigger("keydown", { key: "Enter" });
+  await flushPromises();
+  expect(document.activeElement).toBe(input.element);
+  expect(input.element.selectionStart).toBe(1);
+  expect(input.element.selectionEnd).toBe(3);
+  expect(input.element.selectionDirection).toBe("backward");
+  expect(editor.findAll("li")).toHaveLength(1);
+  editor.unmount();
+});
+
+test("Space は WAV の書き出し中には合成を止めない", async () => {
+  const { editor, engine, click, wav, download } = setup();
+  await editor.get("ol input").setValue("朝");
+  await click("エンジンに接続");
+  let finish!: (wav: Blob) => void;
+  engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click("WAV 書き出し");
+  await editor.get("li").trigger("keydown", { key: " " });
+  expect(engine.synthesize.mock.calls[0][2]?.aborted).toBe(false);
+  finish(wav);
+  await flushPromises();
+  expect(download).toHaveBeenCalledWith("1行目.wav");
+  editor.unmount();
+});
 
 test("接続時だけ話者一覧を取得し、行ごとに選択したスタイルで再生する", async () => {
   const { editor, click, engine, play, pause, audio, revokeURL } = setup();
@@ -256,6 +310,25 @@ async function setupSequence(lines: string[]) {
   const target = editor.get<HTMLSelectElement>("#talk-target");
   return { ...context, target };
 }
+
+test("空行での Shift+Space は続きから連続再生し、画面を離れると停止する", async () => {
+  const { editor, visible, target, engine, audio, pause } = await setupSequence(["朝", " ", "夕方", "夜"]);
+  await target.setValue("2");
+  const row = editor.findAll("li")[1];
+  await row.trigger("keydown", { key: " " });
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await row.trigger("keydown", { key: " ", shiftKey: true });
+  await flushPromises();
+  audio.dispatchEvent(new Event("ended"));
+  await flushPromises();
+  expect(engine.synthesize.mock.calls.map(([text]) => text)).toEqual(["夕方", "夜"]);
+  expect(target.element.value).toBe("2");
+  pause.mockClear();
+  visible.value = false;
+  await nextTick();
+  expect(pause).toHaveBeenCalled();
+  editor.unmount();
+});
 
 test("連続再生は空白行を飛ばし、各行の設定で一行ずつ再生して選択を維持する", async () => {
   const { editor, click, target, engine, audio, play, pause, revokeURL } =

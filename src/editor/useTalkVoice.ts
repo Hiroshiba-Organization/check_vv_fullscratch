@@ -13,10 +13,13 @@ export function useTalkVoice(engine: TalkEngine) {
   const styles = ref<TalkStyle[]>([]);
   const message = ref("");
   const active = shallowRef<AbortController>();
+  // 再生用の合成も含める。接続・読みの取得・書き出しは再生キーでは止めない。
+  const playing = ref(false);
 
   function stop() {
     active.value?.abort();
     active.value = undefined;
+    playing.value = false;
     message.value = "";
   }
   window.addEventListener("pagehide", stop);
@@ -81,6 +84,7 @@ export function useTalkVoice(engine: TalkEngine) {
     if (!line.text.trim() || styleId === undefined) return;
     const prefix = sequence ? `${sequence.number}行目 ` : "";
     const signal = begin(prefix + "合成中…");
+    playing.value = !filename;
     function fail(reason: string) {
       if (signal.aborted) return;
       stop();
@@ -175,6 +179,6 @@ export function useTalkVoice(engine: TalkEngine) {
     }
   }
 
-  return { styles, active, message, connect, getAccents: engine.getAccentPhrases && getAccents,
+  return { styles, active, playing, message, connect, getAccents: engine.getAccentPhrases && getAccents,
     speak, playFrom, exportAll, stop };
 }

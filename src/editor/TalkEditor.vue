@@ -15,7 +15,7 @@ import { newLines, type TalkLine } from "./editingData";
 
 const props = defineProps<{ engine?: TalkEngine }>();
 const emit = defineEmits<{ edited: [] }>();
-const { styles, active, message, connect, getAccents, speak, playFrom, exportAll, stop } =
+const { styles, active, playing, message, connect, getAccents, speak, playFrom, exportAll, stop } =
   useTalkVoice(props.engine ?? createTalkEngine());
 
 const lines = defineModel<TalkLine[]>({ default: () => reactive(newLines()) });
@@ -66,6 +66,14 @@ const canExportAll = computed(() => canReadFrom(0));
 function synthesize(download: boolean) {
   const filename = download ? `${selected.value + 1}行目.wav` : undefined;
   return speak(selectedLine.value, filename);
+}
+
+function togglePlayback(continuous: boolean) {
+  if (playing.value) return stop();
+  if (!styles.value.length) return;
+  if (continuous) {
+    if (canPlayFrom.value) playFrom(lines.value, selected.value);
+  } else if (canSpeak.value) synthesize(false);
 }
 
 function adjust(values?: TalkAdjustments, key?: keyof TalkAdjustments) {
@@ -230,15 +238,23 @@ const shortcuts = new TalkShortcuts();
 onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, isMac));
 const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
 
+const rowShortcuts = new TalkShortcuts();
+onUnmounted(shortcuts.register("Escape", index => field(index)?.closest("li")?.focus()));
+onUnmounted(rowShortcuts.registerAll([
+  ["Enter", index => focusLine(position(index))],
+  [" ", () => togglePlayback(false)],
+  [{ key: " ", shiftKey: true }, () => togglePlayback(true)],
+]));
+
 onDeactivated(() => {
   beforeInput = undefined;
   endGroup();
 });
 
-function onKeydown(event: KeyboardEvent, index: number) {
+function onKeydown(event: KeyboardEvent, index: number, bindings = shortcuts) {
   // 変換確定時に isComposing が先に false になる環境もある。
   if (composing.value || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-  const action = shortcuts.get(event);
+  const action = bindings.get(event);
   if (!action) return;
   event.preventDefault();
   if (!event.repeat) action(index);
@@ -320,10 +336,19 @@ function onBeforeInput(event: InputEvent, index: number) {
         @adjust="adjust"
       />
       <ol ref="list">
-        <li v-for="(line, index) in lines" :key="line.id" :aria-current="styles.length && index === selected ? true : undefined">
+        <li
+          v-for="(line, index) in lines"
+          :key="line.id"
+          :aria-current="styles.length && index === selected ? true : undefined"
+          tabindex="-1"
+          aria-keyshortcuts="Enter Space Shift+Space"
+          @focus.self="selectLine(index)"
+          @keydown.self="onKeydown($event, index, rowShortcuts)"
+        >
           <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
           <TalkTextInput
             :id="`line-${line.id}`"
+            aria-keyshortcuts="Escape"
             :model-value="line.text"
             @update:model-value="changeText(index, $event)"
             @beforeinput="onBeforeInput($event, index)"
@@ -379,6 +404,7 @@ header {
 }
 
 li[aria-current] { border-left-color: #58b740; }
+li:focus-visible { outline: 2px solid #247338; }
 
 .history button, .text-files button, .voice button {
   width: auto;
