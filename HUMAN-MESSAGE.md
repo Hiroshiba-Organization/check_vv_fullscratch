@@ -31,6 +31,7 @@
 	- serviceはVSCodeの拡張機能のようなプラグイン機構からも使えるように設計する
 	- editorはトーク用・ソング用のみがある
 	- workbenchはelectron用・ブラウザー用のみがある
+	- edge版ブラウザー版をGithub Pagesでデプロイする
 - can
 	- Github issueは人が作ることもある
 	- ライブラリのエラーログなど手間のわりに恩恵が少ないものは日本語以外のままでも良い
