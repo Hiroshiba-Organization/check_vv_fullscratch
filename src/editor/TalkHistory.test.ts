@@ -91,10 +91,13 @@ test("最後の行の削除とスタイル・調整値を復元し、合成中�
   await style.setValue("2");
   await editor.get("#speedScale").setValue("1.2");
   await editor.get("#speedScale").setValue("1.5");
+  await editor.get("#prePhonemeLength").setValue("0");
   await editor.get("#pitchScale").setValue("0.12");
   await click("調整を初期化");
   await click("元に戻す");
-  expect(editor.findAll("output").map(item => item.text())).toEqual(["1.50", "0.12", "自動", "自動"]);
+  expect(editor.findAll("output").map(item => item.text())).toEqual([
+    "1.50", "0.12", "自動", "自動", "自動", "0.00", "自動",
+  ]);
   await editor.get('[aria-label="1行目を削除"]').trigger("click");
   expect(texts()).toEqual([""]);
   await click("元に戻す");
@@ -102,10 +105,13 @@ test("最後の行の削除とスタイル・調整値を復元し、合成中�
   expect(style.element.value).toBe("2");
   await click("再生");
   expect(engine.synthesize).toHaveBeenCalledWith("こんにちは", 2, expect.any(AbortSignal),
-    { speedScale: 1.5, pitchScale: 0.12 });
+    { speedScale: 1.5, prePhonemeLength: 0, pitchScale: 0.12 });
   await click("元に戻す");
   expect(engine.synthesize.mock.calls[0][2]?.aborted).toBe(true);
   expect(editor.findAll("output")[1].text()).toBe("自動");
+  expect(editor.get('output[for="prePhonemeLength"]').text()).toBe("0.00");
+  await click("元に戻す");
+  expect(editor.get('output[for="prePhonemeLength"]').text()).toBe("自動");
   await click("元に戻す");
   expect(editor.get("output").text()).toBe("自動");
   await click("元に戻す");
