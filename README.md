@@ -234,7 +234,8 @@ pnpm build
 [Pages 配信](.github/workflows/pages.yml)を呼び出します。起動専用ジョブだけが `actions: write` を持ち、ソースコードの取得やビルドは行いません。
 
 PR とマージグループでは、Verify がビルド後に `dist/index.html` の JavaScript と CSS の相対パス、ファイルの存在とサイズを確認します。
-この検査では公開しません。ビルド済みなら `node .github/scripts/check-pages.mjs` で再確認できます。
+さらに Chrome でビルド結果を開き、公開後の検査でも使う条件で「トーク」の見出しを検出できるか確認します。
+この検査では公開しません。ビルド済みなら Chrome と `grep` がある環境で `node .github/scripts/check-pages.mjs` を実行して再確認できます。
 
 ### 初回設定
 
