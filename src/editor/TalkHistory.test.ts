@@ -121,6 +121,37 @@ test("最後の行の削除とスタイル・調整値を復元し、合成中�
   editor.unmount();
 });
 
+test("Shift+Delete で行ごと削除して戻せる。選択範囲の切り取り、変換中や長押しでは削除しない", async () => {
+  const { editor, rows, texts } = setup();
+  await rows()[0].setValue("朝");
+  await rows()[0].trigger("keydown", { key: "Enter" });
+  await rows()[1].setValue("昼ごはん");
+  function press(options: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent("keydown", { key: "Delete", shiftKey: true, cancelable: true, ...options });
+    rows()[1].element.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  rows()[1].element.setSelectionRange(1, 4);
+  expect(press()).toBe(false);
+  rows()[1].element.setSelectionRange(1, 1);
+  expect(press({ isComposing: true })).toBe(false);
+  expect(press({ keyCode: 229 })).toBe(false);
+  expect(press({ shiftKey: false })).toBe(false);
+  expect(press({ ctrlKey: true })).toBe(false);
+  expect(press({ repeat: true })).toBe(true);
+  await flushPromises();
+  expect(texts()).toEqual(["朝", "昼ごはん"]);
+  expect(press()).toBe(true);
+  await flushPromises();
+  expect(texts()).toEqual(["朝"]);
+  await rows()[0].trigger("keydown", { key: "z", ctrlKey: true });
+  await flushPromises();
+  expect(texts()).toEqual(["朝", "昼ごはん"]);
+  expect(document.activeElement).toBe(rows()[1].element);
+  expect(rows()[1].element.selectionStart).toBe(1);
+  editor.unmount();
+});
+
 test.each(["Win32", "MacIntel"])("%s のキーとブラウザーの履歴を一度だけ処理し、変換中や長押しでは戻さない", async platform => {
   const { editor, rows, texts } = setup(platform);
   const field = rows()[0];
@@ -135,6 +166,11 @@ test.each(["Win32", "MacIntel"])("%s のキーとブラウザーの履歴を一�
   expect(press({ isComposing: true })).toBe(false);
   expect(press({ keyCode: 229 })).toBe(false);
   expect(press({ altKey: true })).toBe(false);
+  expect(press({ key: "y", shiftKey: true })).toBe(false);
+  if (platform === "MacIntel") {
+    expect(press({ key: "y" })).toBe(false);
+    expect(press({ key: "y", metaKey: false, ctrlKey: true })).toBe(false);
+  }
   expect(press({ repeat: true })).toBe(true);
   await flushPromises();
   expect(texts()).toEqual(["あさ"]);
