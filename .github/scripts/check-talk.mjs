@@ -60,6 +60,7 @@ async function openSaved(page, file, accept) {
 test("Chrome で行の複製を取り消してやり直し、キー操作で保存した台本を開く", async t => {
   const page = await openEditor(t);
   const rows = await enterLines(page, ["晴れ。"]);
+  assert.equal(await page.getByRole("button", { name: "ショートカット設定" }).count(), 0);
   const texts = () => rows.evaluateAll(inputs => inputs.map(input => input.value));
   await rows.first().press("Home");
   await page.keyboard.press("ArrowRight");

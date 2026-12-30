@@ -30,7 +30,7 @@ jobs:
           pnpm build
           node .github/scripts/check-pages.mjs
           node --test .github/scripts/check-talk.mjs
-          VITE_ENABLE_SONG=true pnpm exec vite build --outDir dist-song
+          VITE_ENABLE_SONG=true VITE_ENABLE_SHORTCUT_SETTINGS=true pnpm exec vite build --outDir dist-song
           node --test .github/scripts/check-workbench.mjs
   electron:
     # Ubuntu で SUID ヘルパーに特権を与えずに済むよう、Windows でサンドボックスを有効にして起動する。

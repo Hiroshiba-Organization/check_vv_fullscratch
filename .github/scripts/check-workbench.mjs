@@ -151,10 +151,78 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
   assert.deepEqual(await readFile(await download.path()), songWav);
 });
 
-async function openProject(page, button, file) {
+test("Chrome で保存と開くにキーを割り当て、再読み込み後も両画面で使ってから既定に戻す", async t => {
+  const { page, button, enginePaths } = await openWorkbench(t);
+  const settings = button("ショートカット設定");
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("combobox", { name: "編集データを保存" });
+  const open = dialog.getByRole("combobox", { name: "編集データを開く" });
+  const first = page.getByRole("textbox", { name: /^1\s*行目$/ });
+  const saved = [];
+  page.on("download", file => saved.push(file.suggestedFilename()));
+  // 単独キーを押す前に選択ダイアログの監視を始め、設定中の誤作動も数える。
+  let opened = 0;
+  page.on("filechooser", () => opened++);
+
+  await first.fill("朝");
+  await settings.click();
+  await save.press("F2");
+  await open.press("F2");
+  await button("適用").click();
+  assert.match(await dialog.getByRole("alert").innerText(), /登録済み/);
+  await button("キャンセル").press("Control+z");
+  await button("キャンセル").click();
+  assert.equal(await first.inputValue(), "朝");
+  await settings.click();
+  assert.equal(await save.inputValue(), "Ctrl+S");
+  assert.equal(await open.inputValue(), "Ctrl+O");
+  await save.press("F2");
+  await open.press("F9");
+  assert.equal(await save.inputValue(), "F2");
+  assert.equal(await open.inputValue(), "F9");
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+  const [file] = await Promise.all([page.waitForEvent("download"), first.press("F2")]);
+  await page.reload();
+  await settings.click();
+  assert.equal(await save.inputValue(), "F2");
+  assert.equal(await open.inputValue(), "F9");
+  await button("キャンセル").click();
+  await button("ソング").click();
+  await button("C4・1マス目・空き").focus();
+  await openProject(page, button, await file.path(), "F9");
+  await button("トーク").click();
+  assert.equal(await first.inputValue(), "朝");
+
+  await button("ソング").click();
+  await button("C4・1マス目・空き").click();
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  await lyric.fill("あ");
+  const [songFile] = await Promise.all([page.waitForEvent("download"), lyric.press("F2")]);
+  await settings.click();
+  await save.press("F2");
+  await open.press("F9");
+  await button("既定に戻す").click();
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+  await lyric.press("F2");
+  await lyric.fill("い");
+  await Promise.all([page.waitForEvent("download"), lyric.press("Control+s")]);
+  await button("トーク").click();
+  await first.focus();
+  await openProject(page, button, await songFile.path(), "Control+o");
+  await button("ソング").click();
+  await button("C4・1マス目・1マス目から1マス・あ").click();
+  assert.equal(await lyric.inputValue(), "あ");
+  assert.equal(opened, 2);
+  assert.deepEqual(saved, Array(3).fill("編集データ.json"));
+  assert.deepEqual(enginePaths, []);
+});
+
+async function openProject(page, button, file, key) {
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    button("編集データを開く").click(),
+    key ? page.keyboard.press(key) : button("編集データを開く").click(),
   ]);
   const [confirmation] = await Promise.all([
     page.waitForEvent("dialog").then(async dialog => {
