@@ -125,6 +125,20 @@ test("使えない ID は選び直すまで保持し、合成を止める", asyn
   app.unmount();
 });
 
+test("読み込み中の行移動を優先し、移動後の順に設定ごと保存する", async () => {
+  const { app, open, save, confirm } = setup();
+  await open(raw(project));
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }));
+  await app.get("ol input").trigger("keydown", { key: "ArrowDown", altKey: true });
+  finish(raw(project));
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(app.get('[role="alert"]').text()).toContain("読み込み中に編集");
+  expect(JSON.parse(new TextDecoder().decode(await save()))).toEqual({ ...project, talk: [talk[1], talk[0]] });
+  app.unmount();
+});
+
 test("ソング無効・異常データ・確認の取り消しでは台本を変更しない", async () => {
   const { app, open, confirm, request } = setup(false);
   await app.get("ol input").setValue("編集中");
