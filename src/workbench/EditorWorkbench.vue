@@ -1,32 +1,101 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
+import { downloadBlob } from "../editor/downloadBlob";
+import { newLines, newSong } from "../editor/editingData";
+import { createProject, readProject } from "./project";
 
 const songEnabled = import.meta.env.VITE_ENABLE_SONG === "true";
 const showSong = ref(false);
+const project = ref({ lines: newLines(), song: newSong() });
+const projectKey = ref(0);
+const reading = ref(false);
+const message = ref("");
+let editRevision = 0;
+
+function markEdited() {
+  editRevision++;
+}
+
+watch(() => project.value.song, markEdited, { deep: true, flush: "sync" });
+
+function save() {
+  message.value = "";
+  try {
+    downloadBlob(createProject(project.value.lines, project.value.song), "編集データ.json");
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : "編集データを保存できませんでした。";
+  }
+}
+
+function choose() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (file) open(file);
+  };
+  input.click();
+}
+
+async function open(file: File) {
+  const revision = editRevision;
+  reading.value = true;
+  message.value = "";
+  try {
+    const data = await readProject(file, songEnabled);
+    if (revision !== editRevision) {
+      message.value = "読み込み中に編集されたため、編集データの置き換えを中止しました。";
+      return;
+    }
+    const target = songEnabled ? "トークとソングの両方" : "トーク";
+    if (!window.confirm(`現在の${target}を選択した編集データで置き換えますか？`)) return;
+    // 非表示の画面も含めて、再生・接続や選択位置を持ち越さない。
+    project.value = data;
+    projectKey.value++;
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : "編集データを読み込めませんでした。";
+  } finally {
+    reading.value = false;
+  }
+}
 </script>
 
 <template>
-  <nav v-if="songEnabled" aria-label="エディタ切り替え">
-    <button :aria-pressed="!showSong" @click="showSong = false">トーク</button>
-    <button :aria-pressed="showSong" @click="showSong = true">ソング</button>
-  </nav>
-  <KeepAlive>
-    <SongEditor v-if="songEnabled && showSong" />
-    <TalkEditor v-else />
+  <div class="toolbar">
+    <nav v-if="songEnabled" aria-label="エディタ切り替え">
+      <button :aria-pressed="!showSong" @click="showSong = false">トーク</button>
+      <button :aria-pressed="showSong" @click="showSong = true">ソング</button>
+    </nav>
+    <div role="group" aria-label="編集データ（JSON）">
+      <button :disabled="reading" @click="choose">{{ reading ? "読み込み中…" : "編集データを開く" }}</button>
+      <button @click="save">編集データを保存</button>
+    </div>
+  </div>
+  <p v-if="message" role="alert">{{ message }}</p>
+  <KeepAlive :key="projectKey">
+    <SongEditor v-if="songEnabled && showSong" v-model="project.song" @compositionstart="markEdited" />
+    <TalkEditor v-else v-model="project.lines" @edited="markEdited" />
   </KeepAlive>
 </template>
 
 <style scoped>
-nav {
+.toolbar, nav, [role=group] {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
+}
+
+.toolbar {
   padding: 8px 16px;
   background: white;
   border-bottom: 1px solid #ced9d1;
 }
 
-button { width: 6em; font-size: 15px; }
+[role=group] { margin-left: auto; }
+button { width: auto; padding: 0 10px; font-size: 15px; }
+nav button { width: 6em; }
 button[aria-pressed=true] { color: white; background: #247338; }
 </style>

@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, expect, test, vi } from "vitest";
+import EditorWorkbench from "./EditorWorkbench.vue";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+
+const raw = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).buffer;
+const talk = [{ text: "朝", styleId: 2, adjustments: { speedScale: 1.3 } }, { text: "" }];
+const song = { notes: [{ pitch: "C5", start: 1, length: 2, lyric: "あ" }], tempo: 95, voiceId: 3, teacherId: 2 };
+const project = { format: "vv-fullscratch", version: 1, talk, song };
+const style = 'select[aria-label="話者とスタイル"]';
+
+function setup(songEnabled = true) {
+  vi.stubEnv("VITE_ENABLE_SONG", String(songEnabled));
+  const request = vi.fn(async (url: string) => {
+    if (url.endsWith("/engine_manifest")) return Response.json({ frame_rate: 100 });
+    const type = url.endsWith("/speakers") ? "talk" : "sing";
+    return Response.json([{ name: "甲", styles: [0, 2, 3].map(id => ({ id, name: String(id), type })) }]);
+  });
+  vi.stubGlobal("fetch", request);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const app = mount(EditorWorkbench);
+  const button = (name: string) => app.findAll("button").find(item => item.text() === name)!;
+  async function click(name: string) {
+    await button(name).trigger("click");
+    await flushPromises();
+  }
+  async function open(data: ArrayBuffer | Promise<ArrayBuffer>, name = "編集データを開く") {
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+      Object.defineProperty(this, "files", { value: [{ size: 20, arrayBuffer: async () => data }] });
+      this.dispatchEvent(new Event("change"));
+    });
+    await click(name);
+  }
+  async function save() {
+    const create = vi.fn<(file: Blob) => string>(() => "blob:編集データ");
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = vi.fn();
+    });
+    let name = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      name = this.download;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await click("編集データを保存");
+    vi.runAllTimers();
+    vi.useRealTimers();
+    expect(name).toBe("編集データ.json");
+    const reader = new FileReader();
+    return new Promise<ArrayBuffer>(resolve => {
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(create.mock.calls[0][0]);
+    });
+  }
+  return { app, button, request, confirm, click, open, save };
+}
+
+test("非表示のトークも保存し、再接続後に両画面の指定値と自動値を復元する", async () => {
+  const { app, request, click, save, open } = setup();
+  await click("エンジンに接続");
+  await app.get("ol input").setValue("朝");
+  await app.get(style).setValue("2");
+  await app.get("#speedScale").setValue("1.3");
+  await app.get("ol input").trigger("keydown", { key: "Enter" });
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  await app.get(".properties input").setValue("あ");
+  await app.get(".properties select").setValue("2");
+  await click("エンジンに接続");
+  await app.get("#song-teacher").setValue("2");
+  await app.get("#song-voice").setValue("3");
+  await app.get("#song-tempo").setValue("95");
+  request.mockClear();
+  const data = await save();
+  expect(JSON.parse(new TextDecoder().decode(data))).toEqual(project);
+  await click("音符を削除");
+  await click("トーク");
+  await app.get("ol input").setValue("別の文章");
+  await open(data);
+  expect(app.findAll<HTMLInputElement>("ol input").map(input => input.element.value)).toEqual(["朝", ""]);
+  expect(JSON.parse(new TextDecoder().decode(await save()))).toEqual(project);
+  expect(request).not.toHaveBeenCalled();
+  await click("エンジンに接続");
+  expect(app.get<HTMLSelectElement>(style).element.value).toBe("2");
+  expect(app.findAll("output").map(item => item.text())).toEqual(["1.30", "自動", "自動", "自動"]);
+  await click("ソング");
+  expect(app.get("td button").attributes("aria-label")).toContain("2マス・あ");
+  await click("エンジンに接続");
+  expect(app.get<HTMLSelectElement>("#song-teacher").element.value).toBe("2");
+  expect(app.get<HTMLSelectElement>("#song-voice").element.value).toBe("3");
+  expect(app.get<HTMLInputElement>("#song-tempo").element.value).toBe("95");
+  app.unmount();
+});
+
+test("使えない ID は選び直すまで保持し、合成を止める", async () => {
+  const { app, click, open, save, button } = setup();
+  const data = { ...project, talk: [{ text: "朝", styleId: 9 }], song: { ...song, voiceId: 8, teacherId: 7 } };
+  await open(raw(data));
+  await click("エンジンに接続");
+  expect(app.get(style).text()).toContain("9");
+  for (const name of ["再生", "連続再生", "WAV 書き出し", "全行を WAV に書き出す"]) {
+    expect(button(name).attributes("disabled")).toBeDefined();
+  }
+  await click("ソング");
+  await click("エンジンに接続");
+  expect(app.get("#song-teacher").text()).toContain("7");
+  expect(app.get("#song-voice").text()).toContain("8");
+  expect(button("再生").attributes("disabled")).toBeDefined();
+  expect(JSON.parse(new TextDecoder().decode(await save()))).toEqual(data);
+  await app.get("#song-voice").setValue("0");
+  await app.get("#song-teacher").setValue("2");
+  expect(button("再生").attributes("disabled")).toBeUndefined();
+  await click("トーク");
+  await app.get(style).setValue("0");
+  expect(button("再生").attributes("disabled")).toBeUndefined();
+  app.unmount();
+});
+
+test("ソング無効・異常データ・確認の取り消しでは台本を変更しない", async () => {
+  const { app, open, confirm, request } = setup(false);
+  await app.get("ol input").setValue("編集中");
+  await open(raw(project));
+  expect(app.get('[role="alert"]').text()).toContain("ソング");
+  await open(raw({ ...project, version: 2 }));
+  expect(confirm).not.toHaveBeenCalled();
+  confirm.mockReturnValueOnce(false);
+  await open(raw({ ...project, song: undefined }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("編集中");
+  expect(request).not.toHaveBeenCalled();
+  app.unmount();
+});
+
+test.each(["台本", "歌詞", "変換開始", "テキスト読み込み"])("読み込み中の%sを優先する", async action => {
+  const { app, open, click, confirm } = setup();
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }));
+  if (action === "台本") await app.get("ol input").setValue("編集中");
+  if (action === "テキスト読み込み") await open(new TextEncoder().encode("編集中").buffer, action);
+  if (action === "変換開始") await app.get("ol input").trigger("compositionstart");
+  if (action === "歌詞") {
+    await click("ソング");
+    await app.get("td button").trigger("click");
+    await app.get(".properties input").setValue("編集中");
+  }
+  finish(raw(project));
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(app.get('[role="alert"]').text()).toContain("編集");
+  expect(app.get("input").element.value).toBe(action === "変換開始" ? "" : "編集中");
+  app.unmount();
+});
+
+test("先に開始した文章取り込みが後から終わっても、新しい編集データを置き換えない", async () => {
+  const { app, open, confirm } = setup();
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }), "テキスト読み込み");
+  await open(raw(project));
+  finish(new TextEncoder().encode("古い台本").buffer);
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
+  app.unmount();
+});

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
 import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
@@ -7,14 +7,15 @@ import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../serv
 import { downloadBlob } from "./downloadBlob";
 import TalkParameterPanel from "./TalkParameterPanel.vue";
 import { useTalkVoice } from "./useTalkVoice";
+import { newLines, type TalkLine } from "./editingData";
 
 const props = defineProps<{ engine?: TalkEngine }>();
+const emit = defineEmits<{ edited: [] }>();
 const { styles, active, message, connect, speak, playFrom, exportAll, stop } =
   useTalkVoice(props.engine ?? createTalkEngine());
 
-type Line = { id: number; text: string; styleId?: number; adjustments?: TalkAdjustments };
-let nextId = 1;
-const lines = ref<Line[]>([{ id: 0, text: "" }]);
+const lines = defineModel<TalkLine[]>({ default: () => reactive(newLines()) });
+let nextId = lines.value.length;
 const selected = ref(0);
 const selectedLine = computed(() => lines.value[selected.value]);
 const styleId = computed({
@@ -37,10 +38,26 @@ const targetNumber = computed({
   set: (lineNumber: number) => selectLine(lineNumber - 1),
 });
 
-const canSpeak = computed(() => !active.value && !!selectedLine.value.text.trim());
-const canPlayFrom = computed(() => !active.value &&
-  lines.value.some((line, index) => index >= selected.value && line.text.trim()));
-const canExportAll = computed(() => !active.value && lines.value.some(line => line.text.trim()));
+const availableIds = computed(() => new Set(styles.value.map(style => style.id)));
+function unavailable(line: TalkLine) {
+  return line.styleId !== undefined && !availableIds.value.has(line.styleId);
+}
+const missing = computed(() => lines.value.findIndex(unavailable));
+const canSpeak = computed(() => !active.value && !unavailable(selectedLine.value) && !!selectedLine.value.text.trim());
+
+function canReadFrom(start: number) {
+  if (active.value) return false;
+  let hasText = false;
+  for (let index = start; index < lines.value.length; index++) {
+    const line = lines.value[index];
+    if (!line.text.trim()) continue;
+    if (unavailable(line)) return false;
+    hasText = true;
+  }
+  return hasText;
+}
+const canPlayFrom = computed(() => canReadFrom(selected.value));
+const canExportAll = computed(() => canReadFrom(0));
 
 function synthesize(download: boolean) {
   const filename = download ? `${selected.value + 1}行目.wav` : undefined;
@@ -58,8 +75,12 @@ let editRevision = 0;
 
 function markEdited() {
   editRevision++;
+  emit("edited");
   stop();
 }
+
+// 編集データ全体を開いた後に、古い台本の読み込み結果を反映しない。
+onBeforeUnmount(() => { editRevision++; });
 
 function saveText() {
   const file = createTalkText(lines.value.map(line => line.text));
@@ -95,7 +116,7 @@ async function loadText(file: File, format: TalkFileFormat) {
       first.styleId !== undefined || first.adjustments !== undefined;
     if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
     markEdited();
-    lines.value = texts.map(text => ({ id: nextId++, text }));
+    lines.value.splice(0, lines.value.length, ...texts.map(text => ({ id: nextId++, text })));
     await focusLine(0);
   } catch (error) {
     fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
@@ -110,7 +131,7 @@ async function focusLine(index: number) {
   document.getElementById(`line-${lines.value[index].id}`)?.focus();
 }
 
-function addAfter(index: number, content: Omit<Line, "id"> = { text: "" }) {
+function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
   markEdited();
   lines.value.splice(index + 1, 0, { ...content, id: nextId++ });
   return focusLine(index + 1);
@@ -169,10 +190,14 @@ function onKeydown(event: KeyboardEvent, index: number) {
           </option>
         </select>
         <select v-model="styleId" aria-label="話者とスタイル">
+          <option v-if="unavailable(selectedLine)" disabled :value="styleId">使用不可（ID {{ styleId }}）</option>
           <option v-for="style in styles" :key="style.id" :value="style.id">
             {{ style.speakerName }}（{{ style.styleName }}）
           </option>
         </select>
+        <span v-if="missing >= 0" role="alert">
+          {{ missing + 1 }}行目のスタイルは使用できません。選び直してください。
+        </span>
         <button :disabled="!canSpeak" @click="synthesize(false)">再生</button>
         <button :disabled="!canPlayFrom" @click="playFrom(lines, selected)">連続再生</button>
         <button :disabled="!canSpeak" @click="synthesize(true)">WAV 書き出し</button>
