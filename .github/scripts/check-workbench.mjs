@@ -151,6 +151,22 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
   assert.deepEqual(await readFile(await download.path()), songWav);
 });
 
+async function openProject(page, button, file) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button("編集データを開く").click(),
+  ]);
+  const [confirmation] = await Promise.all([
+    page.waitForEvent("dialog").then(async dialog => {
+      await dialog.accept();
+      return dialog;
+    }),
+    chooser.setFiles(file),
+  ]);
+  assert.equal(confirmation.type(), "confirm");
+  assert.match(confirmation.message(), /トークとソングの両方.*置き換え/);
+}
+
 test("Chrome で編集データを開き直し、再接続後に保存した設定でトークとソングを合成する", async t => {
   const { page, button, enginePaths, texts, songRequests, frameQuery } = await openWorkbench(t);
   const rows = page.getByRole("textbox", { name: /^\d+\s*行目$/ });
@@ -188,19 +204,7 @@ test("Chrome で編集データを開き直し、再接続後に保存した設�
   await page.reload();
   assert.equal(await rows.first().inputValue(), "");
   await rows.first().fill("編集中");
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    button("編集データを開く").click(),
-  ]);
-  const [confirmation] = await Promise.all([
-    page.waitForEvent("dialog").then(async dialog => {
-      await dialog.accept();
-      return dialog;
-    }),
-    chooser.setFiles(file),
-  ]);
-  assert.equal(confirmation.type(), "confirm");
-  assert.match(confirmation.message(), /トークとソングの両方.*置き換え/);
+  await openProject(page, button, file);
   await rows.nth(2).waitFor();
   assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), ["朝", "", "夜"]);
   await button("ソング").click();
@@ -236,4 +240,49 @@ test("Chrome で編集データを開き直し、再接続後に保存した設�
   assert.deepEqual(texts, ["朝"]);
   assert.equal(new URL(synthesis.url()).searchParams.get("speaker"), "7");
   assert.equal(synthesis.postDataJSON().speedScale, 2);
+});
+
+test("Chrome で小節をまたぐ音符の途中から歌詞を編集し、復元後も一音として合成する", async t => {
+  const { page, button, enginePaths, songRequests, frameQuery } = await openWorkbench(t);
+  await button("ソング").click();
+  await button("小節を追加").click();
+  await button("前の小節").click();
+  await button("C4・16マス目・空き").click();
+  const length = page.getByRole("combobox", { name: "長さ" });
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  await length.selectOption("3");
+  const start = button("C4・16マス目・16マス目から3マス・歌詞なし");
+  const middle = button("C4・17マス目・16マス目から3マス・歌詞なし");
+  const focused = element => element.ownerDocument.activeElement === element;
+  await start.press("ArrowRight");
+  assert.ok(await middle.evaluate(focused));
+  await page.keyboard.press("ArrowLeft");
+  assert.ok(await start.evaluate(focused));
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await lyric.fill("あ");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    button("編集データを保存").click(),
+  ]);
+  const file = await download.path();
+  await page.reload();
+  await openProject(page, button, file);
+  await button("ソング").click();
+  await button("次の小節").click();
+  await button("C4・17マス目・16マス目から3マス・あ").click();
+  assert.equal(await lyric.inputValue(), "あ");
+  assert.equal(await length.inputValue(), "3");
+  assert.deepEqual(enginePaths, []);
+  await button("エンジンに接続").click();
+  await Promise.all([page.waitForEvent("download"), button("WAV 書き出し").click()]);
+  // 120 BPM、毎秒 100 フレームで 15 マス後は 187.5 → 188、18 マス後は 225。
+  assert.deepEqual(songRequests, [
+    ["/sing_frame_audio_query", "6", { notes: [
+      { key: null, frame_length: 204, lyric: "" },
+      { key: 60, frame_length: 37, lyric: "あ" },
+      { key: null, frame_length: 16, lyric: "" },
+    ] }],
+    ["/frame_synthesis", "3", frameQuery],
+  ]);
 });
