@@ -30,6 +30,9 @@ jobs:
           pnpm build
           node .github/scripts/check-pages.mjs
           node --test .github/scripts/check-talk.mjs
-          xvfb-run -a node --test .github/scripts/check-electron.mjs
+          # 起動失敗の切り分け用。詳細ログから既知のエラー名だけを表示する。
+          set -o pipefail
+          DEBUG=pw:browser xvfb-run -a node --test .github/scripts/check-electron.mjs 2>&1 |
+            sed -nE 's/.*(SUID sandbox helper binary was found, but is not configured correctly|No usable sandbox|Failed to move to new namespace|Unable to open X display|Missing X server|error while loading shared libraries|Process failed to launch|FATAL:[a-zA-Z0-9_/.-]+[.]cc|SIG[A-Z]+).*/\1/p'
           VITE_ENABLE_SONG=true pnpm exec vite build --outDir dist-song
           node --test .github/scripts/check-workbench.mjs
