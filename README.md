@@ -2,7 +2,7 @@
 
 [edge ブラウザー版でトーク編集を試す](https://hiroshiba-organization.github.io/check_vv_fullscratch/)（インストール不要）
 
-edge 版は手動で配信しているため、最新の `main` と内容が異なる場合があります。以下は `main` での手順です。
+edge 版は `main` の更新後に[自動で配信](#edge-ブラウザー版の配信)します。配信中や配信に失敗した場合は、前の版が表示されることがあります。以下は `main` での手順です。
 
 ## 手元で試す
 
