@@ -393,26 +393,31 @@ test("Chrome で .vvproj のトラックを選び、取り消しと再読込の�
       button("選んだトラックを取り込む").click(),
     ]);
   }
-  const tempo = page.getByRole("spinbutton", { name: /テンポ/ });
+  // エンジンに接続せず、画面で選んだ内容が保存データに反映されるところまで検査する。
+  async function saveSong() {
+    const [download] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+    const file = await download.path();
+    const { song } = JSON.parse(await readFile(file, "utf8"));
+    return { file, song };
+  }
   const note = button("C7・21マス目・21マス目から2マス・あ");
   await confirmImport(false);
-  assert.equal(await tempo.inputValue(), "120");
+  assert.equal((await saveSong()).song, undefined, "確認を取り消したので楽譜は初期状態");
   await confirmImport(true);
   await note.waitFor();
-  assert.equal(await tempo.inputValue(), "90");
+  const expected = {
+    tempo: 90, measures: 2, pitchRange: { low: 4, high: 7 },
+    notes: [{ pitch: "C7", start: 21, length: 2, lyric: "あ" }],
+  };
+  assert.deepEqual((await saveSong()).song, expected);
   await button("元に戻す").click();
-  assert.equal(await tempo.inputValue(), "120");
+  assert.equal((await saveSong()).song, undefined, "取り込みを元に戻すとテンポも初期状態");
   assert.ok(await button("次の小節").isDisabled());
   await button("やり直す").click();
   await note.waitFor();
 
-  const [download] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
-  const file = await download.path();
-  const data = JSON.parse(await readFile(file, "utf8"));
-  assert.deepEqual(data.song, {
-    tempo: 90, measures: 2, pitchRange: { low: 4, high: 7 },
-    notes: [{ pitch: "C7", start: 21, length: 2, lyric: "あ" }],
-  });
+  const { file, song } = await saveSong();
+  assert.deepEqual(song, expected);
   await page.reload();
   await openProject(page, button, file);
   assert.equal(await text.inputValue(), "残す台本");
@@ -422,6 +427,6 @@ test("Chrome で .vvproj のトラックを選び、取り消しと再読込の�
   await button("高い音域へ").click();
   await note.click();
   assert.equal(await page.getByRole("textbox", { name: "歌詞" }).inputValue(), "あ");
-  assert.equal(await tempo.inputValue(), "90");
+  assert.deepEqual((await saveSong()).song, expected);
   assert.deepEqual(enginePaths, []);
 });
