@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { ShortcutRegistry } from "../base/shortcuts";
+import { installProjectShortcuts } from "./projectShortcuts";
 import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
 import { downloadBlob } from "../editor/downloadBlob";
@@ -61,10 +63,34 @@ async function open(file: File) {
     reading.value = false;
   }
 }
+
+function openFromShortcut() {
+  if (!reading.value) choose();
+}
+
+const toolbar = ref<HTMLElement>();
+const shortcuts = new ShortcutRegistry();
+const uninstall = installProjectShortcuts(shortcuts, save, openFromShortcut, navigator.platform.startsWith("Mac"));
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  const action = shortcuts.get(event);
+  if (!action) return;
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  if (target && target !== document.body && !toolbar.value?.parentElement?.contains(target)) return;
+  event.preventDefault();
+  if (!event.repeat) action();
+}
+
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKeydown);
+  uninstall();
+});
 </script>
 
 <template>
-  <div class="toolbar">
+  <div ref="toolbar" class="toolbar">
     <nav v-if="songEnabled" aria-label="エディタ切り替え">
       <button :aria-pressed="!showSong" @click="showSong = false">トーク</button>
       <button :aria-pressed="showSong" @click="showSong = true">ソング</button>
