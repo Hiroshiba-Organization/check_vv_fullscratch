@@ -30,7 +30,7 @@ test("途中のマスから音符を選び直せる。長さを変更しても�
 
 test("矢印キーで音高と位置を移動し、Delete でその音符だけを削除する", async () => {
   const editor = mount(SongEditor, { attachTo: document.body });
-  const current = () => editor.get('td button[tabindex="0"]');
+  const current = () => editor.get<HTMLButtonElement>('td button[tabindex="0"]');
   expect(editor.findAll('td button[tabindex="0"]')).toHaveLength(1);
   current().element.focus();
   await current().trigger("keydown", { key: "ArrowRight" });

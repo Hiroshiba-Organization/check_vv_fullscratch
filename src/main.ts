@@ -1,5 +1,5 @@
 import { createApp } from "vue";
-import Workbench from "./workbench/Workbench.vue";
+import EditorWorkbench from "./workbench/EditorWorkbench.vue";
 import "./style.css";
 
-createApp(Workbench).mount("#app");
+createApp(EditorWorkbench).mount("#app");
