@@ -88,7 +88,7 @@ test("Esc で文章から行に移り、Space で再生・停止、Enter で元�
 });
 
 test("行の E で 1 回だけ WAV を保存し、入力中・未接続・空白行・変換中や修飾キーでは実行しない", async () => {
-  const { editor, click, engine, download, wav } = setup(document.body);
+  const { editor, click, engine, download, wav, revokeURL } = setup(document.body);
   const input = editor.get<HTMLInputElement>("ol input");
   const row = editor.get("li");
   await input.setValue("一行目");
@@ -114,10 +114,13 @@ test("行の E で 1 回だけ WAV を保存し、入力中・未接続・空白
   await row.trigger("keydown", { key: "e" });
   expect(engine.synthesize).toHaveBeenCalledOnce();
   expect(engine.synthesize.mock.calls[0][0]).toBe("夕方");
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
   finish(wav);
   await flushPromises();
   expect(download).toHaveBeenCalledOnce();
   expect(download).toHaveBeenCalledWith("1行目.wav");
+  vi.runAllTimers();
+  expect(revokeURL).toHaveBeenCalledExactlyOnceWith("blob:音声");
   expect(document.activeElement).toBe(row.element);
   await row.trigger("keydown", { key: "Enter" });
   expect([input.element.selectionStart, input.element.selectionEnd]).toEqual([0, 2]);
@@ -125,7 +128,7 @@ test("行の E で 1 回だけ WAV を保存し、入力中・未接続・空白
 });
 
 test("Space は WAV の書き出し中には合成を止めない", async () => {
-  const { editor, engine, click, wav, download } = setup();
+  const { editor, engine, click, wav, download, revokeURL } = setup();
   await editor.get("ol input").setValue("朝");
   await click("エンジンに接続");
   let finish!: (wav: Blob) => void;
@@ -133,9 +136,12 @@ test("Space は WAV の書き出し中には合成を止めない", async () => 
   await click("WAV 書き出し");
   await editor.get("li").trigger("keydown", { key: " " });
   expect(engine.synthesize.mock.calls[0][2]?.aborted).toBe(false);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
   finish(wav);
   await flushPromises();
   expect(download).toHaveBeenCalledWith("1行目.wav");
+  vi.runAllTimers();
+  expect(revokeURL).toHaveBeenCalledExactlyOnceWith("blob:音声");
   editor.unmount();
 });
 
