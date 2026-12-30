@@ -269,3 +269,44 @@ test.each(["Win32", "MacIntel"])("%s の上部ボタンで表示中の画面だ�
   expect(text()).toBe("");
   app.unmount();
 });
+
+test("フォーカスが外れた後は最後に操作したワークベンチの表示中の画面だけが履歴キーを受け取る", async () => {
+  vi.stubEnv("VITE_ENABLE_SONG", "true");
+  const first = mount(EditorWorkbench, { attachTo: document.body });
+  const second = mount(EditorWorkbench, { attachTo: document.body });
+  const [talk, song] = second.findAll<HTMLButtonElement>("nav button");
+  const firstText = first.get<HTMLInputElement>("ol input");
+  const secondText = second.get<HTMLInputElement>("ol input");
+  async function undo() {
+    expect(document.activeElement).toBe(document.body);
+    const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    await flushPromises();
+    expect(event.defaultPrevented).toBe(true);
+  }
+  firstText.element.focus();
+  await firstText.setValue("一つ目");
+  await secondText.setValue("二つ目");
+  await song.trigger("click");
+  const note = second.get<HTMLButtonElement>("td button");
+  note.element.focus();
+  await note.trigger("click");
+  note.element.blur();
+  await undo();
+  expect(firstText.element.value).toBe("一つ目");
+  expect(second.find("td button.note").exists()).toBe(false);
+
+  talk.element.focus();
+  await talk.trigger("click");
+  expect(secondText.element.value).toBe("二つ目");
+  talk.element.blur();
+  await undo();
+  expect(secondText.element.value).toBe("");
+  expect(firstText.element.value).toBe("一つ目");
+  firstText.element.focus();
+  firstText.element.blur();
+  await undo();
+  expect(firstText.element.value).toBe("");
+  second.unmount();
+  first.unmount();
+});

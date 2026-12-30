@@ -43,7 +43,7 @@ function setup() {
   const visible = ref(true);
   const editor = mount({
     render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
-  });
+  }, { attachTo: document.body });
   async function click(name: string) {
     const button = editor.findAll("section button, header button").find(b => b.text() === name);
     if (!button) throw new Error(name);
@@ -103,6 +103,51 @@ test("移動できないときは再生を続け、移動できたら停止し�
   expect(engine.synthesize).toHaveBeenCalledTimes(2);
   expect(engine.synthesize.mock.calls[1][0]).toEqual([{ pitch: "C♯4", start: 3, length: 2, lyric: "あ" }]);
   editor.unmount();
+});
+
+test("テンポの入力中は履歴を往復しても同じ欄で入力を続けられる", async () => {
+  const { editor, click } = setup();
+  await click("エンジンに接続");
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  tempo.element.focus();
+  await tempo.setValue("95");
+  await tempo.trigger("keydown", { key: "z", ctrlKey: true });
+  expect(document.activeElement).toBe(tempo.element);
+  expect(tempo.element.value).toBe("120");
+  await tempo.trigger("keydown", { key: "z", ctrlKey: true, shiftKey: true });
+  expect(document.activeElement).toBe(tempo.element);
+  expect(tempo.element.value).toBe("95");
+  editor.unmount();
+});
+
+test("停止ボタンが消えてフォーカスが外れても履歴を一回ずつ操作でき、非表示や破棄で解除する", async () => {
+  const { editor, visible, click, addNote } = setup();
+  async function press(shiftKey = false) {
+    const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    await flushPromises();
+    return event.defaultPrevented;
+  }
+  await addNote();
+  await click("エンジンに接続");
+  await click("再生");
+  const stop = editor.findAll<HTMLButtonElement>("section button").find(item => item.text() === "停止")!;
+  stop.element.focus();
+  await click("停止");
+  expect(document.activeElement).toBe(document.body);
+  expect(await press()).toBe(true);
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("");
+  editor.get<HTMLButtonElement>('td button[tabindex="0"]').element.blur();
+  expect(await press(true)).toBe(true);
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("あ");
+  visible.value = false;
+  await nextTick();
+  expect(await press()).toBe(false);
+  visible.value = true;
+  await nextTick();
+  expect(await press()).toBe(true);
+  editor.unmount();
+  expect(await press()).toBe(false);
 });
 
 test("歌い方・歌声・テンポを元に戻すと再生が止まり、やり直すと再び変更後の設定で合成できる", async () => {

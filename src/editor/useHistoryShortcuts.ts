@@ -1,5 +1,8 @@
-import { onActivated, onBeforeUnmount, onDeactivated, onUnmounted, ref } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, ref } from "vue";
 import { ShortcutRegistry } from "../base/shortcuts";
+
+// 停止ボタンが消えるなどして body にフォーカスが戻ったときの操作先。
+let activeHost: HTMLElement | undefined;
 
 export function useHistoryShortcuts(undo: () => void, redo: () => void) {
   const editor = ref<HTMLElement>();
@@ -29,21 +32,41 @@ export function useHistoryShortcuts(undo: () => void, redo: () => void) {
     else redo();
   }
 
-  // 画面切り替え直後は共通ボタンにフォーカスが残る。表示中の画面だけが処理する。
-  let host: HTMLElement | null | undefined;
+  let host: HTMLElement | undefined;
+  function rememberHost() {
+    activeHost = host;
+  }
+  function onBodyKeydown(event: KeyboardEvent) {
+    if (event.target === document.body && document.activeElement === document.body && activeHost === host) {
+      onHistoryKeydown(event);
+    }
+  }
   function onSharedButtonKeydown(event: KeyboardEvent) {
     if (event.target instanceof HTMLButtonElement && !editor.value?.contains(event.target)) {
       onHistoryKeydown(event);
     }
   }
+  function attachShortcuts() {
+    if (host) return;
+    host = editor.value?.parentElement ?? undefined;
+    if (!host) return;
+    if (!activeHost || host.contains(document.activeElement)) rememberHost();
+    host.addEventListener("focusin", rememberHost);
+    host.addEventListener("click", rememberHost, true);
+    host.addEventListener("keydown", onSharedButtonKeydown, true);
+    document.body.addEventListener("keydown", onBodyKeydown);
+  }
   function detachShortcuts() {
-    host?.removeEventListener("keydown", onSharedButtonKeydown, true);
+    if (!host) return;
+    document.body.removeEventListener("keydown", onBodyKeydown);
+    host.removeEventListener("keydown", onSharedButtonKeydown, true);
+    host.removeEventListener("click", rememberHost, true);
+    host.removeEventListener("focusin", rememberHost);
+    if (activeHost === host) activeHost = undefined;
     host = undefined;
   }
-  onActivated(() => {
-    host = editor.value?.parentElement;
-    host?.addEventListener("keydown", onSharedButtonKeydown, true);
-  });
+  onMounted(attachShortcuts);
+  onActivated(attachShortcuts);
   onBeforeUnmount(detachShortcuts);
   onDeactivated(() => {
     detachShortcuts();

@@ -82,6 +82,48 @@ test("選択中と別の音符を Delete した場合も両位置を保ち、選
   editor.unmount();
 });
 
+test("歌詞を入力したまま取り消しとやり直しをしても、選択範囲を保って編集を続けられる", async () => {
+  const { editor, cell, lyric } = setup();
+  await cell("C4", 2).trigger("click");
+  const input = lyric();
+  await input.setValue("あいうえ");
+  await editor.get("select").setValue("3");
+  await cell("C4", 4).trigger("click");
+  input.element.focus();
+  input.element.setSelectionRange(1, 3, "backward");
+  input.element.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", bubbles: true }));
+  input.element.value = "あきえ";
+  input.element.setSelectionRange(2, 2);
+  await input.trigger("input");
+
+  await input.trigger("keydown", { key: "z", ctrlKey: true });
+  expect(document.activeElement).toBe(input.element);
+  expect(input.element.value).toBe("あいうえ");
+  expect(input.element.selectionStart).toBe(1);
+  expect(input.element.selectionEnd).toBe(3);
+  expect(input.element.selectionDirection).toBe("backward");
+  expect(cell("C4", 4).attributes("tabindex")).toBe("0");
+  await input.trigger("keydown", { key: "z", ctrlKey: true, shiftKey: true });
+  expect(document.activeElement).toBe(input.element);
+  expect(input.element.value).toBe("あきえ");
+  expect(input.element.selectionStart).toBe(2);
+  expect(input.element.selectionEnd).toBe(2);
+  await input.trigger("keydown", { key: "Delete" });
+  await input.setValue("あき");
+  expect(cell("C4", 2).text()).toBe("あき");
+  editor.unmount();
+});
+
+test("取り消しで歌詞の入力欄が消えたら、ピアノロールに戻る", async () => {
+  const { editor, cell, lyric } = setup();
+  await cell("C4", 1).trigger("click");
+  lyric().element.focus();
+  await lyric().trigger("keydown", { key: "z", ctrlKey: true });
+  expect(editor.find(".properties input").exists()).toBe(false);
+  expect(document.activeElement).toBe(cell("C4", 1).element);
+  editor.unmount();
+});
+
 test("歌詞の変換中は取り消さず、確定後にキーとブラウザーの操作を一度ずつ処理する", async () => {
   const { editor, button, cell, lyric } = setup();
   await cell("C4", 1).trigger("click");
@@ -92,6 +134,8 @@ test("歌詞の変換中は取り消さず、確定後にキーとブラウザ�
     return event.defaultPrevented;
   }
   await input.setValue("あ");
+  input.element.focus();
+  input.element.setSelectionRange(0, 1);
   await input.trigger("compositionstart");
   input.element.value = "い";
   await input.trigger("input", { isComposing: true });
@@ -104,10 +148,14 @@ test("歌詞の変換中は取り消さず、確定後にキーとブラウザ�
   expect(press()).toBe(true);
   await flushPromises();
   expect(input.element.value).toBe("あ");
+  expect(document.activeElement).toBe(input.element);
+  expect(input.element.selectionStart).toBe(0);
+  expect(input.element.selectionEnd).toBe(1);
   const native = new InputEvent("beforeinput", { inputType: "historyRedo", bubbles: true, cancelable: true });
   input.element.dispatchEvent(native);
   expect(native.defaultPrevented).toBe(true);
   await flushPromises();
   expect(input.element.value).toBe("イ");
+  expect(document.activeElement).toBe(input.element);
   editor.unmount();
 });

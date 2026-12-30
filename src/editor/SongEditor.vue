@@ -13,6 +13,21 @@ const selected = ref<SongNote>();
 const message = ref("");
 const roll = ref<HTMLTableElement>();
 const cursor = ref({ row: pitches.length - 1, step: 1 });
+const lyricInput = ref<HTMLInputElement>();
+const tempoInput = ref<HTMLInputElement>();
+
+type LyricSelection = Parameters<HTMLInputElement["setSelectionRange"]>;
+let beforeInput: LyricSelection | undefined;
+
+function lyricSelection(): LyricSelection | undefined {
+  const input = lyricInput.value;
+  if (!input || input.selectionStart === null || input.selectionEnd === null) return;
+  return [input.selectionStart, input.selectionEnd, input.selectionDirection ?? undefined];
+}
+
+function rememberLyricSelection(event: Event) {
+  if (!composing.value && !event.defaultPrevented) beforeInput = lyricSelection();
+}
 
 const props = defineProps<{ engine?: SongEngine }>();
 const {
@@ -23,23 +38,37 @@ function copySong({ notes, tempo, teacherId, voiceId }: SongData) {
   return { notes: notes.map(note => ({ ...note })), tempo, teacherId, voiceId };
 }
 
-function snapshot() {
+function snapshot(range?: LyricSelection) {
   return {
     data: copySong(song.value),
     selectedIndex: selected.value ? notes.value.indexOf(selected.value) : -1,
     cursor: { ...cursor.value },
+    range,
   };
 }
 
-const { record, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<ReturnType<typeof snapshot>>((_, to) => {
+const { record, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<ReturnType<typeof snapshot>>(async (_, to) => {
+  const focused = document.activeElement;
   Object.assign(song.value, copySong(to.data));
   selected.value = notes.value[to.selectedIndex];
   cursor.value = { ...to.cursor };
   message.value = "";
+  beforeInput = undefined;
+  if (focused === tempoInput.value) return;
+  if (focused === lyricInput.value && selected.value) {
+    await nextTick();
+    if (to.range) lyricInput.value?.setSelectionRange(...to.range);
+    return;
+  }
   focusCursor();
 });
 const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
-onDeactivated(endGroup);
+
+function endInput() {
+  beforeInput = undefined;
+  endGroup();
+}
+onDeactivated(endInput);
 
 function startComposition() {
   composing.value = true;
@@ -62,22 +91,28 @@ function setting(field: Ref<number | undefined, number>, group?: string) {
   });
 }
 
-function noteField<K extends "lyric" | "length">(key: K) {
-  return computed({
-    get: () => selected.value?.[key],
-    set(value: SongNote[K]) {
-      const note = selected.value;
-      if (!note || note[key] === value) return;
-      edit(() => { note[key] = value; }, key === "lyric" ? `lyric:${note.start}` : undefined);
-    },
-  });
-}
-
 const tempo = setting(songTempo, "tempo");
 const teacherId = setting(teacher);
 const voiceId = setting(voice);
-const lyric = noteField("lyric");
-const noteLength = noteField("length");
+const lyric = computed({
+  get: () => selected.value?.lyric,
+  set(value: string) {
+    const note = selected.value;
+    const prior = beforeInput;
+    beforeInput = undefined;
+    if (!note || note.lyric === value) return;
+    const before = snapshot(prior);
+    note.lyric = value;
+    record(before, snapshot(lyricSelection()), `lyric:${note.start}`);
+  },
+});
+const noteLength = computed({
+  get: () => selected.value?.length,
+  set(value: number) {
+    const note = selected.value;
+    if (note && note.length !== value) edit(() => { note.length = value; });
+  },
+});
 
 // マス番号は表示と同じ 1 始まり。1 列につき発音できるのは 1 音だけ。
 const timeline = computed(() => {
@@ -199,7 +234,7 @@ function cellLabel(pitch: string, step: number) {
     ref="editor"
     @keydown.capture="onHistoryKeydown"
     @beforeinput.capture="onHistoryInput"
-    @focusout="endGroup"
+    @focusout="endInput"
     @compositionstart="startComposition"
     @compositionend="composing = false"
     @change="composing = false"
@@ -230,7 +265,7 @@ function cellLabel(pitch: string, step: number) {
           </option>
         </select>
         <Label for="song-tempo">テンポ（BPM）</Label>
-        <input id="song-tempo" v-model.number="tempo" type="number" min="1" step="any">
+        <input id="song-tempo" ref="tempoInput" v-model.number="tempo" type="number" min="1" step="any">
         <button :disabled="!!active || !!guidance" @click="sing(false)">再生</button>
         <button :disabled="!!active || !!guidance" @click="sing(true)">WAV 書き出し</button>
       </template>
@@ -268,7 +303,15 @@ function cellLabel(pitch: string, step: number) {
     <div class="properties">
       <template v-if="selected">
         <strong aria-live="polite" aria-atomic="true">{{ selected.pitch }}・{{ selected.start }}マス目</strong>
-        <label>歌詞 <input v-model="lyric" type="text"></label>
+        <label>歌詞
+          <input
+            ref="lyricInput"
+            v-model="lyric"
+            type="text"
+            @beforeinput="rememberLyricSelection"
+            @compositionstart="rememberLyricSelection"
+          >
+        </label>
         <label>長さ
           <select v-model="noteLength">
             <option v-for="length in maxLength" :key="length" :value="length">{{ length }} マス</option>
