@@ -57,7 +57,7 @@ function projectLines(source: string, withAdjustments: boolean) {
       const adjustments = checkedAdjustments(query);
       return Object.keys(adjustments).length ? { text, adjustments } : { text };
     } catch (error) {
-      if (error instanceof Error) throw new Error(`トークの ${index + 1} 行目の${error.message}`);
+      if (error instanceof Error) throw new Error(`トークの ${index + 1} 行目の${error.message}`, { cause: error });
       throw error;
     }
   });
