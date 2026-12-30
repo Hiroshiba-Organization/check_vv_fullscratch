@@ -12,6 +12,36 @@ const wav = new Blob([Uint8Array.from(atob(
   "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
 ), c => c.charCodeAt(0))], { type: "audio/wav" });
 
+test("複数の WAV を順に Base64 で送信し、結合した WAV を受け取る", async () => {
+  const long = new Blob([wav, new Uint8Array(256 * 1024).fill(255)]);
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(wav));
+  const signal = new AbortController().signal;
+  const result = await createTalkEngine(request).connectWaves([long, wav], signal);
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith(origin + "/connect_waves", expect.objectContaining({
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    redirect: "error", credentials: "omit",
+  }));
+  const parts = JSON.parse(String(request.mock.calls[0][1]?.body)) as string[];
+  expect(parts).toHaveLength(2);
+  for (const [index, source] of [long, wav].entries()) {
+    const bytes = Uint8Array.from(atob(parts[index]), char => char.charCodeAt(0));
+    expect(bytes.buffer).toEqual(await source.arrayBuffer());
+  }
+  expect(await result.arrayBuffer()).toEqual(await wav.arrayBuffer());
+});
+
+test("変換中に停止したら結合を依頼せず、WAV 以外の応答も受け付けない", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("エラー"));
+  const engine = createTalkEngine(request);
+  const controller = new AbortController();
+  const pending = engine.connectWaves([wav, wav], controller.signal);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(request).not.toHaveBeenCalled();
+  await expect(engine.connectWaves([wav, wav])).rejects.toThrow(/応答/);
+});
+
 test("話者順に、通常合成可能なスタイルだけを返す", async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json([
     { name: "甲", styles: [

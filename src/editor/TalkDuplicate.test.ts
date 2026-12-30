@@ -14,6 +14,7 @@ test("行の直後に複製し、合成を中止する。複製の文章・話�
       { id: 2, speakerName: "乙", styleName: "元気" },
     ],
     synthesize: vi.fn<TalkEngine["synthesize"]>().mockReturnValue(new Promise<Blob>(() => {})),
+    connectWaves: vi.fn<TalkEngine["connectWaves"]>(),
   };
   const editor = mount(TalkEditor, { props: { engine }, attachTo: document.body });
   const rows = () => editor.findAll<HTMLInputElement>("ol input");

@@ -19,6 +19,7 @@ function setup() {
       { id: 2, speakerName: "乙", styleName: "元気" },
     ]),
     synthesize: vi.fn<TalkEngine["synthesize"]>().mockResolvedValue(wav),
+    connectWaves: vi.fn<TalkEngine["connectWaves"]>().mockResolvedValue(wav),
   };
   const audio = document.createElement("audio");
   const play = vi.spyOn(audio, "play").mockResolvedValue(undefined);
