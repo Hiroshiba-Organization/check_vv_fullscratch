@@ -169,3 +169,39 @@ test("先に開始した文章取り込みが後から終わっても、新し�
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
   app.unmount();
 });
+
+test.each(["テキスト読み込み", "編集データを開く"])("%s 中に元に戻すと編集を優先し、読み込み成功後は履歴を引き継がない", async name => {
+  const { app, open, click, button, confirm } = setup();
+  const file = name === "テキスト読み込み" ? new TextEncoder().encode("朝").buffer : raw(project);
+  await app.get("ol input").setValue("編集");
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }), name);
+  await click("元に戻す");
+  finish(file);
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(app.get('[role="alert"]').text()).toContain("編集");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  await click("やり直す");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("編集");
+  await open(file, name);
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
+  expect(button("元に戻す").element.disabled).toBe(true);
+  expect(button("やり直す").element.disabled).toBe(true);
+  app.unmount();
+});
+
+test("ソングではトークの履歴に触れず、切り替えて戻ると直前の編集を取り消せる", async () => {
+  const { app, click } = setup();
+  await app.get("ol input").setValue("元の文章");
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+  app.get(".properties input").element.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  await click("トーク");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("元の文章");
+  await click("元に戻す");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  app.unmount();
+});
