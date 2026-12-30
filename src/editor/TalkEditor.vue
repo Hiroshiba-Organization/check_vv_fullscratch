@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
-import { createTalkText, exceedsImportLimit, readTalkText } from "./talkText";
+import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
 import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 import TalkParameterPanel from "./TalkParameterPanel.vue";
@@ -49,7 +49,7 @@ function adjust(values?: TalkAdjustments) {
   selectedLine.value.adjustments = values;
 }
 
-const reading = ref(false);
+const reading = ref<TalkFileFormat>();
 const fileMessage = ref("");
 let editRevision = 0;
 
@@ -66,23 +66,23 @@ function saveText() {
   downloadBlob(file, "台本.txt");
 }
 
-function chooseText() {
+function chooseText(format: TalkFileFormat) {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".txt,text/plain";
+  input.accept = format === "vvproj" ? ".vvproj" : ".txt,text/plain";
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) loadText(file);
+    if (file) loadText(file, format);
   };
   input.click();
 }
 
-async function loadText(file: File) {
+async function loadText(file: File, format: TalkFileFormat) {
   const revision = editRevision;
-  reading.value = true;
+  reading.value = format;
   fileMessage.value = "";
   try {
-    const texts = await readTalkText(file);
+    const texts = await readTalkText(file, format);
     if (revision !== editRevision) {
       fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
       return;
@@ -97,7 +97,7 @@ async function loadText(file: File) {
   } catch (error) {
     fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
   } finally {
-    reading.value = false;
+    reading.value = undefined;
   }
 }
 
@@ -142,10 +142,13 @@ function onKeydown(event: KeyboardEvent, index: number) {
       <h1>トーク</h1>
       <span aria-live="polite">{{ lines.length }} 行</span>
       <div class="text-files">
-        <button :disabled="reading" @click="chooseText">
-          {{ reading ? "読み込み中…" : "テキスト読み込み" }}
+        <button :disabled="!!reading" @click="chooseText('text')">
+          {{ reading === "text" ? "読み込み中…" : "テキスト読み込み" }}
         </button>
         <button @click="saveText">テキスト書き出し</button>
+        <button :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj')">
+          {{ reading === "vvproj" ? "取り込み中…" : ".vvproj から文章のみ取り込み" }}
+        </button>
       </div>
     </header>
     <section class="voice" aria-label="トークの音声">
@@ -168,7 +171,10 @@ function onKeydown(event: KeyboardEvent, index: number) {
       <button v-if="active" @click="stop">停止</button>
       <span role="status">{{ message }}</span>
     </section>
-    <p>Enter で次の行を追加できます。入力内容は自動保存されません。</p>
+    <p>
+      Enter で次の行を追加できます。入力内容は自動保存されません。
+      <span id="project-scope">.vvproj から話者・調声・ソングは取り込みません。</span>
+    </p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
     <div :class="{ connected: styles.length }">
       <TalkParameterPanel
