@@ -7,20 +7,20 @@ test("途中のマスから音符を選び直せる。長さを変更しても�
   const editor = mount(SongEditor);
   const cell = (pitch: string, step: number) =>
     editor.get(`button[aria-label^="${pitch}・${step}マス目・"]`);
-  expect(editor.find("input").exists()).toBe(false);
+  expect(editor.find(".properties input").exists()).toBe(false);
   await cell("C4", 1).trigger("click");
-  await editor.get("input").setValue("ら");
+  await editor.get<HTMLInputElement>(".properties input").setValue("ら");
   await editor.get("select").setValue("2");
   await cell("D4", 2).trigger("click");
   expect(editor.get('[role="status"]').text()).toContain("重な");
-  expect(editor.get("input").element.value).toBe("ら");
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("ら");
   await cell("D4", 3).trigger("click");
   await cell("C4", 2).trigger("click");
-  expect(editor.get("input").element.value).toBe("ら");
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("ら");
   expect(editor.findAll("option").map(option => option.element.value)).toEqual(["1", "2"]);
   await editor.get("select").setValue("1");
   await cell("D4", 2).trigger("click");
-  expect(editor.get("input").element.value).toBe("");
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("");
   await editor.get("button.remove").trigger("click");
   expect(cell("D4", 2).attributes("aria-label")).toContain("空き");
   await cell("C4", 16).trigger("click");
@@ -40,10 +40,10 @@ test("矢印キーで音高と位置を移動し、Delete でその音符だけ�
   await current().trigger("click");
   await current().trigger("keydown", { key: "ArrowLeft" });
   await current().trigger("keydown", { key: "Delete" });
-  expect(editor.find("input").exists()).toBe(true);
+  expect(editor.find(".properties input").exists()).toBe(true);
   await current().trigger("keydown", { key: "ArrowRight" });
   await current().trigger("keydown", { key: "Delete" });
-  expect(editor.find("input").exists()).toBe(false);
+  expect(editor.find(".properties input").exists()).toBe(false);
   editor.unmount();
 });
 
@@ -52,7 +52,7 @@ test("長い音符を途中から選んで往復しても、歌詞と長さが�
   const move = (label: string) => editor.get<HTMLButtonElement>(`button[aria-label="${label}"]`);
   const cursor = () => editor.get('td button[tabindex="0"]').attributes("aria-label");
   await editor.get('button[aria-label^="C4・2マス目・"]').trigger("click");
-  const lyric = editor.get("input");
+  const lyric = editor.get<HTMLInputElement>(".properties input");
   await lyric.setValue("ら");
   await editor.get("select").setValue("3");
   await editor.get('button[aria-label^="C4・4マス目・"]').trigger("click");

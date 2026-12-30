@@ -21,13 +21,13 @@ export function useSongVoice(engine: SongEngine, song: Ref<SongData>) {
   const status = ref("");
 
   const guidance = computed(() => {
+    const { notes, tempo } = song.value;
+    if (!Number.isFinite(tempo) || tempo < 1) return "テンポを 1 BPM 以上で入力してください。";
     if (!styles.value) return "";
     if (missingTeacher.value || missingVoice.value) return "使用できないスタイルがあります。選び直してください。";
-    const { notes, tempo } = song.value;
     if (!notes.length) return "音符を追加してください。";
     const empty = notes.find(note => !note.lyric.trim());
     if (empty) return `${empty.start}マス目の歌詞を入力してください。`;
-    if (!Number.isFinite(tempo) || tempo < 1) return "テンポを 1 BPM 以上で入力してください。";
     return "";
   });
 
