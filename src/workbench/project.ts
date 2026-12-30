@@ -6,6 +6,7 @@ type SavedLine = Omit<TalkLine, "id">;
 
 const format = "vv-fullscratch";
 const version = 1;
+const adjustmentKeys = talkParameters.map(parameter => parameter.key);
 
 function record(value: unknown, keys: string[]): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) &&
@@ -21,7 +22,7 @@ function validLine(line: unknown): line is SavedLine {
   if (line.styleId !== undefined && !isStyleId(line.styleId)) return false;
   const changes = line.adjustments;
   if (changes === undefined) return true;
-  if (!record(changes, talkParameters.map(parameter => parameter.key))) return false;
+  if (!record(changes, adjustmentKeys)) return false;
   return talkParameters.every(({ key, min, max }) => {
     const value = changes[key];
     return value === undefined || (typeof value === "number" && value >= min && value <= max);

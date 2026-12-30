@@ -47,8 +47,14 @@ const canSpeak = computed(() => !active.value && !unavailable(selectedLine.value
 
 function canReadFrom(start: number) {
   if (active.value) return false;
-  const spoken = lines.value.slice(start).filter(line => line.text.trim());
-  return spoken.length > 0 && !spoken.some(unavailable);
+  let hasText = false;
+  for (let index = start; index < lines.value.length; index++) {
+    const line = lines.value[index];
+    if (!line.text.trim()) continue;
+    if (unavailable(line)) return false;
+    hasText = true;
+  }
+  return hasText;
 }
 const canPlayFrom = computed(() => canReadFrom(selected.value));
 const canExportAll = computed(() => canReadFrom(0));
