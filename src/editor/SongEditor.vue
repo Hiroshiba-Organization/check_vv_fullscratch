@@ -4,6 +4,7 @@ import { Label } from "reka-ui";
 import { createSongEngine, type SongEngine, type SongNote } from "../service/songEngine";
 import { initialRange, maxOctave, minOctave, octaveRow, octaveSize, pitches, rowInRange } from "../service/songPitch";
 import { useSongVoice } from "./useSongVoice";
+import { useSongImport } from "./useSongImport";
 import { useEditHistory } from "./useEditHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { maxMeasures, newSong, stepsPerMeasure, type SongData } from "./editingData";
@@ -51,7 +52,7 @@ function rememberLyricSelection(event: Event) {
   if (!composing.value && !event.defaultPrevented) beforeInput = lyricSelection();
 }
 
-const props = defineProps<{ engine?: SongEngine }>();
+const props = defineProps<{ engine?: SongEngine; checkImport?: (data: SongData) => void }>();
 const {
   styles, teacherId: teacher, voiceId: voice, missingTeacher, missingVoice, active, status, guidance, connect, sing, stop,
 } = useSongVoice(props.engine ?? createSongEngine(), song);
@@ -90,6 +91,19 @@ const { record, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<Return
   focusCursor();
 });
 const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
+const { reading, tracks, trackIndex, trackSelect, importError, chooseSong, cancelImport, importTrack } =
+  useSongImport(song, composing, replaceSong, props.checkImport);
+
+function replaceSong(data: SongData) {
+  edit(() => {
+    Object.assign(song.value, copySong(data));
+    const first = notes.value[0];
+    selected.value = first;
+    setCursor(pitches.indexOf(first.pitch), first.start, initialRange.low);
+  });
+  message.value = "";
+  focusCursor();
+}
 
 function endInput() {
   beforeInput = undefined;
@@ -235,8 +249,8 @@ async function focusCursor() {
 }
 
 function setCursor(row: number, step: number, target = octave.value) {
-  if (row < octaveRow(target + 1)) target++;
-  else if (row > octaveRow(target)) target--;
+  while (row < octaveRow(target + 1)) target++;
+  while (row > octaveRow(target)) target--;
   octave.value = target;
   cursor.value = { row, step };
 }
@@ -337,7 +351,23 @@ function cellLabel(pitch: string, step: number) {
         <button :disabled="composing || !canUndo" @click="undo">元に戻す</button>
         <button :disabled="composing || !canRedo" @click="redo">やり直す</button>
       </div>
+      <button :disabled="composing || reading" @click="chooseSong">.vvproj からソングを取り込み</button>
     </header>
+    <div v-if="reading || tracks" class="song-import" role="group" aria-label="ソングの取り込み">
+      <template v-if="tracks">
+        <Label for="song-track">トラック</Label>
+        <select id="song-track" ref="trackSelect" v-model="trackIndex" @change="importError = ''">
+          <option v-for="(track, index) in tracks" :key="index" :value="index">
+            {{ index + 1 }}. {{ track.name || "名前なし" }}（{{ track.count }} 音）
+          </option>
+        </select>
+        <button @click="importTrack">選んだトラックを取り込む</button>
+      </template>
+      <span v-else>読み込み中…</span>
+      <button @click="cancelImport">キャンセル</button>
+      <span>音符・歌詞・テンポだけを取り込みます。歌い方・歌声・ミキサー設定や細かい調整は取り込みません。</span>
+    </div>
+    <p v-if="importError" role="alert">{{ importError }}</p>
     <section class="voice" aria-label="ソングの歌声">
       <button v-if="!styles" :disabled="!!active" @click="connect">エンジンに接続</button>
       <template v-else>
@@ -441,7 +471,7 @@ function cellLabel(pitch: string, step: number) {
 
 <style scoped>
 header { flex-wrap: wrap; row-gap: 0; }
-.history { display: flex; gap: 8px; }
+.history { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .roll {
   margin: 0 18px;
@@ -489,7 +519,7 @@ td button.note { background: #ace595; }
 td button.selected { color: white; background: #247338; }
 td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
 
-.voice, .properties, .measures, .range {
+.voice, .properties, .measures, .range, .song-import {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -497,8 +527,8 @@ td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
   margin: 18px;
 }
 
-.voice, .measures, .range { gap: 8px; font-size: 14px; }
-.voice select { max-width: 100%; }
+.voice, .measures, .range, .song-import { gap: 8px; font-size: 14px; }
+.voice select, .song-import select { max-width: 100%; }
 .voice input { flex: none; width: 5em; }
 button:disabled { opacity: 0.55; cursor: default; }
 
@@ -513,5 +543,9 @@ input, select {
 }
 
 input { width: 9em; }
-.history button, .voice button, .measures button, .range button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
+header button, .voice button, .measures button, .range button, .song-import button, .remove {
+  width: auto;
+  padding: 0 12px;
+  font-size: 15px;
+}
 </style>

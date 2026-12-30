@@ -26,3 +26,7 @@ export function noteNumber(pitch: string) {
   const row = pitches.indexOf(pitch);
   return row < 0 ? undefined : topKey - row;
 }
+
+export function pitchForNoteNumber(key: number): string | undefined {
+  return Number.isSafeInteger(key) ? pitches[topKey - key] : undefined;
+}

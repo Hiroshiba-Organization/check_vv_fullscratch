@@ -7,7 +7,7 @@ import ShortcutSettings from "./ShortcutSettings.vue";
 import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
 import { downloadBlob } from "../editor/downloadBlob";
-import { newLines, newSong } from "../editor/editingData";
+import { newLines, newSong, type SongData } from "../editor/editingData";
 import { createEngineServices, type EngineFactories } from "../service/engineServices";
 import { createProject, readProject } from "./project";
 
@@ -30,6 +30,11 @@ function markEdited() {
 }
 
 watch(() => project.value.song, markEdited, { deep: true, flush: "sync" });
+
+function checkSongImport(song: SongData) {
+  // 置き換える前に、現在の台本と一緒に保存できるか検査する。
+  createProject(project.value.lines, song);
+}
 
 function save() {
   message.value = "";
@@ -123,7 +128,13 @@ onUnmounted(() => {
   </div>
   <p v-if="message" role="alert">{{ message }}</p>
   <KeepAlive :key="projectKey">
-    <SongEditor v-if="songEnabled && showSong" v-model="project.song" :engine="engines.song" @compositionstart="markEdited" />
+    <SongEditor
+      v-if="songEnabled && showSong"
+      v-model="project.song"
+      :engine="engines.song"
+      :check-import="checkSongImport"
+      @compositionstart="markEdited"
+    />
     <TalkEditor v-else v-model="project.lines" :engine="engines.talk" @edited="markEdited" />
   </KeepAlive>
 </template>
