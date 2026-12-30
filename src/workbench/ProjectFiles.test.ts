@@ -89,7 +89,9 @@ test("非表示のトークも保存し、再接続後に両画面の指定値�
   expect(request).not.toHaveBeenCalled();
   await click("エンジンに接続");
   expect(app.get<HTMLSelectElement>(style).element.value).toBe("2");
-  expect(app.findAll("output").map(item => item.text())).toEqual(["1.30", "自動", "自動", "自動"]);
+  expect(app.findAll("output").map(item => item.text())).toEqual([
+    "1.30", "自動", "自動", "自動", "自動", "自動", "自動",
+  ]);
   await click("ソング");
   expect(app.get("td button").attributes("aria-label")).toContain("2マス・あ");
   await click("エンジンに接続");

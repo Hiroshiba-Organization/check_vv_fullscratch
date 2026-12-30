@@ -89,8 +89,8 @@ test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの�
     const request = route.request();
     requests.push([request.method(), pathname, Object.fromEntries(searchParams)]);
     if (pathname === "/synthesis") {
-      const { speedScale, pitchScale } = request.postDataJSON();
-      adjustments.push({ speedScale, pitchScale });
+      const { speedScale, pitchScale, pauseLengthScale, prePhonemeLength, postPhonemeLength } = request.postDataJSON();
+      adjustments.push({ speedScale, pitchScale, pauseLengthScale, prePhonemeLength, postPhonemeLength });
     }
     if (pathname === "/connect_waves") {
       waves = request.postDataJSON();
@@ -105,8 +105,11 @@ test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの�
   await target.selectOption("1");
   await page.getByRole("combobox", { name: "話者とスタイル" }).selectOption("7");
   await page.getByRole("slider", { name: "話速" }).press("End");
+  await page.getByRole("slider", { name: "文内無音（倍）" }).press("End");
+  await page.getByRole("slider", { name: "開始無音（秒）" }).press("Home");
   await target.selectOption("4");
   await page.getByRole("slider", { name: "音高" }).press("Home");
+  await page.getByRole("slider", { name: "終了無音（秒）" }).press("End");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "全行を WAV に書き出す" }).click(),
@@ -121,8 +124,8 @@ test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの�
     ["POST", "/connect_waves", {}],
   ]);
   assert.deepEqual(adjustments, [
-    { speedScale: 2, pitchScale: 0 },
-    { speedScale: 1, pitchScale: -0.15 },
+    { speedScale: 2, pitchScale: 0, pauseLengthScale: 2, prePhonemeLength: 0, postPhonemeLength: 0.1 },
+    { speedScale: 1, pitchScale: -0.15, pauseLengthScale: undefined, prePhonemeLength: 0.1, postPhonemeLength: 1.5 },
   ]);
   assert.deepEqual(waves, [morning.toString("base64"), evening.toString("base64")]);
   assert.equal(download.suggestedFilename(), "台本.wav");

@@ -12,6 +12,9 @@ export const talkParameters = [
   { key: "pitchScale", label: "音高", min: -0.15, max: 0.15, initial: 0 },
   { key: "intonationScale", label: "抑揚", min: 0, max: 2, initial: 1 },
   { key: "volumeScale", label: "音量", min: 0, max: 2, initial: 1 },
+  { key: "pauseLengthScale", label: "文内無音（倍）", min: 0, max: 2, initial: 1 },
+  { key: "prePhonemeLength", label: "開始無音（秒）", min: 0, max: 1.5, initial: 0.1 },
+  { key: "postPhonemeLength", label: "終了無音（秒）", min: 0, max: 1.5, initial: 0.1 },
 ] as const;
 
 export type TalkAdjustments = Partial<Record<typeof talkParameters[number]["key"], number>>;

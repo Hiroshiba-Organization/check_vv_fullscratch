@@ -183,6 +183,7 @@ test("調整は対象行の再生と WAV 書き出しに反映し、行ごとに
   const sliders = editor.findAll<HTMLInputElement>('input[type="range"]');
   expect(sliders.map(({ element }) => [element.min, element.max, element.step])).toEqual([
     ["0.5", "2", "0.01"], ["-0.15", "0.15", "0.01"], ["0", "2", "0.01"], ["0", "2", "0.01"],
+    ["0", "2", "0.01"], ["0", "1.5", "0.01"], ["0", "1.5", "0.01"],
   ]);
   await click("再生");
   await sliders[0].setValue("1.25");
@@ -190,8 +191,16 @@ test("調整は対象行の再生と WAV 書き出しに反映し、行ごとに
   await sliders[1].setValue("-0.15");
   await sliders[2].setValue("2");
   await sliders[3].setValue("0");
-  const values = { speedScale: 1.25, pitchScale: -0.15, intonationScale: 2, volumeScale: 0 };
-  expect(editor.findAll("output").map(item => item.text())).toEqual(["1.25", "-0.15", "2.00", "0.00"]);
+  await editor.get("#pauseLengthScale").setValue("0");
+  await editor.get("#prePhonemeLength").setValue("0.25");
+  await editor.get("#postPhonemeLength").setValue("1.5");
+  const values = {
+    speedScale: 1.25, pitchScale: -0.15, intonationScale: 2, volumeScale: 0,
+    pauseLengthScale: 0, prePhonemeLength: 0.25, postPhonemeLength: 1.5,
+  };
+  expect(editor.findAll("output").map(item => item.text())).toEqual([
+    "1.25", "-0.15", "2.00", "0.00", "0.00", "0.25", "1.50",
+  ]);
   await click("再生");
   expect(engine.synthesize).toHaveBeenLastCalledWith("一", 0, expect.any(AbortSignal), values);
 

@@ -192,6 +192,9 @@ test("調整範囲外の値や非数値を含む場合は送信しない", async
   for (const settings of [
     { speedScale: 0.49 }, { speedScale: 2.01 }, { pitchScale: -0.16 }, { pitchScale: 0.16 },
     { intonationScale: 2.01 }, { volumeScale: -0.01 }, { volumeScale: NaN },
+    { pauseLengthScale: -0.01 }, { pauseLengthScale: 2.01 },
+    { prePhonemeLength: -0.01 }, { prePhonemeLength: 1.51 },
+    { postPhonemeLength: -0.01 }, { postPhonemeLength: 1.51 },
   ]) {
     await expect(engine.synthesize("確認", 2, undefined, settings)).rejects.toThrow(/範囲/);
   }
