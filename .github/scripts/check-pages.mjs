@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { JSDOM } from "jsdom";
+
+// upload-pages-artifact はリンク先も収録するので dist 外への参照を防ぐ。
+assert.ok(lstatSync("dist").isDirectory(), "dist は通常のディレクトリである必要があります");
+for (const entry of readdirSync("dist", { recursive: true, withFileTypes: true })) {
+  assert.ok(!entry.isSymbolicLink(), `シンボリックリンク「${entry.name}」は配信できません`);
+}
 
 const { document } = new JSDOM(readFileSync("dist/index.html", "utf8")).window;
 const scripts = document.querySelectorAll('script[type="module"][src]');
