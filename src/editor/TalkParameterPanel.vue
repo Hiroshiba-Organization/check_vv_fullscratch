@@ -3,7 +3,7 @@ import { Label } from "reka-ui";
 import { talkParameters, type TalkAdjustments } from "../service/talkEngine";
 import TalkParameterValue from "./TalkParameterValue.vue";
 
-const props = defineProps<{ lineNumber: number; values?: TalkAdjustments }>();
+const props = defineProps<{ lineId: number; lineNumber: number; values?: TalkAdjustments }>();
 const emit = defineEmits<{ adjust: [values?: TalkAdjustments, key?: keyof TalkAdjustments] }>();
 
 function change(key: keyof TalkAdjustments, event: Event) {
@@ -31,6 +31,7 @@ function display(value?: number) {
     <div v-for="parameter in talkParameters" :key="parameter.key">
       <Label :for="parameter.key">{{ parameter.label }}</Label>
       <TalkParameterValue
+        :key="lineId"
         :parameter="parameter"
         :value="values?.[parameter.key]"
         :display="display(values?.[parameter.key])"

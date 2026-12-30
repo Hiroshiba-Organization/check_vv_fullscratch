@@ -33,7 +33,9 @@ function submit() {
   const text = draft.value.trim().replace(/[０-９＋－．]/g, char =>
     String.fromCharCode(char.charCodeAt(0) - 0xfee0)).replace("−", "-");
   const value = Number(text);
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text) || value < min || value > max) {
+  // 0.0000001 などの値は、再度開くと 1e-7 のように表示される。
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  if (!decimal.test(text) || value < min || value > max) {
     error.value = `${min} から ${max} までの数値を入力してください。`;
     return;
   }

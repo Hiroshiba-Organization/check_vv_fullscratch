@@ -190,6 +190,14 @@ test("Chrome で調整値を直接入力し、他の指定を残して 1 項目�
   assert.ok(await edit("話速").evaluate(isFocused));
 
   await edit("音高").click();
+  await input.fill("0.0000001");
+  await input.press("Enter");
+  await edit("音高").click();
+  assert.equal(Number(await input.inputValue()), 0.0000001);
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+
+  await edit("音高").click();
   await input.fill("－０．０８");
   await button("適用").click();
   await edit("開始無音（秒）").click();
