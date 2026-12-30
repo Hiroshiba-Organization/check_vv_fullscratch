@@ -14,6 +14,7 @@ export function useHistoryShortcuts(undo: () => void, redo: () => void) {
     [binding, undo],
     [{ ...binding, shiftKey: true }, redo],
   ]));
+  if (!isMac) onUnmounted(shortcuts.register({ key: "y", ctrlKey: true }, redo));
 
   function onHistoryKeydown(event: KeyboardEvent) {
     // 変換確定時に isComposing が先に false になる環境もある。

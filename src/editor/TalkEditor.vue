@@ -228,6 +228,7 @@ function remove(index: number) {
 const isMac = navigator.platform.startsWith("Mac");
 const shortcuts = new TalkShortcuts();
 onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, isMac));
+onUnmounted(shortcuts.register({ key: "Delete", shiftKey: true }, remove));
 const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
 
 onDeactivated(() => {
@@ -240,6 +241,10 @@ function onKeydown(event: KeyboardEvent, index: number) {
   if (composing.value || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
   const action = shortcuts.get(event);
   if (!action) return;
+  // 選択範囲があれば Shift+Delete は入力欄の切り取りに任せる。
+  const input = event.currentTarget;
+  if (action === remove && !event.repeat && input instanceof HTMLInputElement &&
+      input.selectionStart !== input.selectionEnd) return;
   event.preventDefault();
   if (!event.repeat) action(index);
 }

@@ -235,18 +235,20 @@ test("ソングを元に戻すと読み込みを中止し、編集データを�
   app.unmount();
 });
 
-test.each(["Win32", "MacIntel"])("%s の上部ボタンで表示中の画面だけを元に戻し、やり直す", async platform => {
+test.each([
+  ["Win32", "z"], ["Win32", "y"], ["Linux", "y"], ["MacIntel", "z"],
+])("%s の上部ボタンで表示中の画面だけを元に戻し、%s キーでやり直す", async (platform, redoKey) => {
   vi.stubEnv("VITE_ENABLE_SONG", "true");
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   const app = mount(EditorWorkbench, { attachTo: document.body });
   const [talk, song] = app.findAll<HTMLButtonElement>("nav button");
   const save = app.findAll("button").find(item => item.text() === "編集データを保存")!;
   const text = () => app.get<HTMLInputElement>("ol input").element.value;
-  async function press(button: HTMLButtonElement, shiftKey = false) {
+  async function press(button: HTMLButtonElement, redo = false) {
     button.focus();
     const event = new KeyboardEvent("keydown", {
-      key: "z", ctrlKey: platform === "Win32", metaKey: platform === "MacIntel",
-      shiftKey, bubbles: true, cancelable: true,
+      key: redo ? redoKey : "z", ctrlKey: platform !== "MacIntel", metaKey: platform === "MacIntel",
+      shiftKey: redo && redoKey === "z", bubbles: true, cancelable: true,
     });
     button.dispatchEvent(event);
     await flushPromises();
