@@ -43,9 +43,9 @@ function setup() {
   const visible = ref(true);
   const editor = mount({
     render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
-  });
+  }, { attachTo: document.body });
   async function click(name: string) {
-    const button = editor.findAll("section button").find(b => b.text() === name);
+    const button = editor.findAll("section button, header button").find(b => b.text() === name);
     if (!button) throw new Error(name);
     await button.trigger("click");
     await flushPromises();
@@ -105,16 +105,94 @@ test("移動できないときは再生を続け、移動できたら停止し�
   editor.unmount();
 });
 
-test.each(["停止", "歌詞", "削除", "移動", "歌声", "テンポ", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
+test("テンポの入力中は履歴を往復しても同じ欄で入力を続けられる", async () => {
+  const { editor, click } = setup();
+  await click("エンジンに接続");
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  tempo.element.focus();
+  await tempo.setValue("95");
+  await tempo.trigger("keydown", { key: "z", ctrlKey: true });
+  expect(document.activeElement).toBe(tempo.element);
+  expect(tempo.element.value).toBe("120");
+  await tempo.trigger("keydown", { key: "z", ctrlKey: true, shiftKey: true });
+  expect(document.activeElement).toBe(tempo.element);
+  expect(tempo.element.value).toBe("95");
+  editor.unmount();
+});
+
+test("停止ボタンが消えてフォーカスが外れても履歴を一回ずつ操作でき、非表示や破棄で解除する", async () => {
+  const { editor, visible, click, addNote } = setup();
+  async function press(shiftKey = false) {
+    const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    await flushPromises();
+    return event.defaultPrevented;
+  }
+  await addNote();
+  await click("エンジンに接続");
+  await click("再生");
+  const stop = editor.findAll<HTMLButtonElement>("section button").find(item => item.text() === "停止")!;
+  stop.element.focus();
+  await click("停止");
+  expect(document.activeElement).toBe(document.body);
+  expect(await press()).toBe(true);
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("");
+  editor.get<HTMLButtonElement>('td button[tabindex="0"]').element.blur();
+  expect(await press(true)).toBe(true);
+  expect(editor.get<HTMLInputElement>(".properties input").element.value).toBe("あ");
+  visible.value = false;
+  await nextTick();
+  expect(await press()).toBe(false);
+  visible.value = true;
+  await nextTick();
+  expect(await press()).toBe(true);
+  editor.unmount();
+  expect(await press()).toBe(false);
+});
+
+test("歌い方・歌声・テンポを元に戻すと再生が止まり、やり直すと再び変更後の設定で合成できる", async () => {
+  const { editor, addNote, click, engine, pause } = setup();
+  await addNote();
+  await click("エンジンに接続");
+  const teacher = editor.get<HTMLSelectElement>("#song-teacher");
+  const voice = editor.get<HTMLSelectElement>("#song-voice");
+  const tempo = editor.get<HTMLInputElement>("#song-tempo");
+  await teacher.setValue("1");
+  await voice.setValue("3");
+  await tempo.setValue("9");
+  await tempo.setValue("95");
+  await click("再生");
+  await click("元に戻す");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(tempo.element.value).toBe("120");
+  await click("元に戻す");
+  expect(voice.element.value).toBe("2");
+  expect(teacher.element.value).toBe("1");
+  await click("元に戻す");
+  expect(teacher.element.value).toBe("0");
+  await click("やり直す");
+  await click("やり直す");
+  await click("やり直す");
+  await click("再生");
+  expect(engine.synthesize.mock.calls[1][1]).toMatchObject({ teacherId: 1, voiceId: 3, tempo: 95 });
+  editor.unmount();
+});
+
+test.each(["停止", "歌詞", "削除", "移動", "歌声", "テンポ", "やり直す", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
   const { editor, addNote, click, engine, play, visible, download, wav } = setup();
   await click("エンジンに接続");
   await addNote();
+  if (action === "やり直す") {
+    await editor.get(".properties select").setValue("2");
+    await click("元に戻す");
+  }
   let finish!: (value: Blob) => void;
   engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   await click(action === "停止" || action === "削除" ? "WAV 書き出し" : "再生");
   const signal = engine.synthesize.mock.calls[0][2];
   switch (action) {
     case "停止": await click("停止"); break;
+    case "やり直す": await click("やり直す"); break;
     case "歌詞": await editor.get('input[type="text"]').setValue("い"); break;
     case "削除": await editor.get("button.remove").trigger("click"); break;
     case "移動": await editor.get('button[aria-label="半音上げる"]').trigger("click"); break;

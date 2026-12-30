@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onUnmounted, reactive, ref } from "vue";
 import { Label } from "reka-ui";
-import { installAddLineShortcut, installHistoryShortcuts, TalkShortcuts } from "./talkShortcuts";
+import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
+import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
 import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
@@ -134,7 +135,6 @@ async function loadText(file: File, format: TalkFileFormat) {
 type Position = { index: number; start?: number; end?: number; direction?: "forward" | "backward" | "none" };
 type LineState = { index: number; line?: TalkLine; position: Position };
 const list = ref<HTMLOListElement>();
-const composing = ref(false);
 let beforeInput: Position | undefined;
 
 function field(index: number) {
@@ -227,57 +227,31 @@ function remove(index: number) {
 
 const isMac = navigator.platform.startsWith("Mac");
 const shortcuts = new TalkShortcuts();
-const historyShortcuts = new TalkShortcuts();
 onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, isMac));
-onUnmounted(installHistoryShortcuts(historyShortcuts, undo, redo, isMac));
+const { editor, composing, onHistoryKeydown, onHistoryInput } = useHistoryShortcuts(undo, redo);
 
-// 画面切り替え直後は、トーク画面の外にある共通ボタンにフォーカスが残る。
-const editor = ref<HTMLElement>();
-let host: HTMLElement | null | undefined;
-function onSharedButtonKeydown(event: KeyboardEvent) {
-  if (event.target instanceof HTMLButtonElement && !editor.value?.contains(event.target)) {
-    onKeydown(event, selected.value, historyShortcuts);
-  }
-}
-function detachShortcuts() {
-  host?.removeEventListener("keydown", onSharedButtonKeydown, true);
-  host = undefined;
-}
-onActivated(() => {
-  host = editor.value?.parentElement;
-  host?.addEventListener("keydown", onSharedButtonKeydown, true);
-});
-onBeforeUnmount(detachShortcuts);
 onDeactivated(() => {
-  detachShortcuts();
-  composing.value = false;
   beforeInput = undefined;
   endGroup();
 });
 
-function onKeydown(event: KeyboardEvent, index: number, bindings = shortcuts) {
+function onKeydown(event: KeyboardEvent, index: number) {
   // 変換確定時に isComposing が先に false になる環境もある。
   if (composing.value || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-  const action = bindings.get(event);
+  const action = shortcuts.get(event);
   if (!action) return;
   event.preventDefault();
   if (!event.repeat) action(index);
 }
 
 function onBeforeInput(event: InputEvent, index: number) {
-  if (composing.value || event.isComposing) return;
-  if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
-    event.preventDefault();
-    if (event.inputType === "historyUndo") undo();
-    else redo();
-  } else {
-    beforeInput = position(index);
-  }
+  if (composing.value || event.isComposing || event.defaultPrevented) return;
+  beforeInput = position(index);
 }
 </script>
 
 <template>
-  <main ref="editor" @keydown.capture="onKeydown($event, selected, historyShortcuts)" @focusout="endGroup">
+  <main ref="editor" @keydown.capture="onHistoryKeydown" @beforeinput.capture="onHistoryInput" @focusout="endGroup">
     <header>
       <h1>トーク</h1>
       <span aria-live="polite">{{ lines.length }} 行</span>
