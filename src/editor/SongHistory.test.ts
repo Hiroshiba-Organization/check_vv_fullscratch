@@ -5,7 +5,7 @@ import SongEditor from "./SongEditor.vue";
 
 function setup() {
   const editor = mount(SongEditor, { attachTo: document.body });
-  const button = (name: string) => editor.findAll("header button").find(item => item.text() === name)!;
+  const button = (name: string) => editor.findAll<HTMLButtonElement>("header button").find(item => item.text() === name)!;
   const cell = (pitch: string, step: number) =>
     editor.get<HTMLButtonElement>(`button[aria-label^="${pitch}・${step}マス目・"]`);
   const undo = () => button("元に戻す").trigger("click");

@@ -14,13 +14,3 @@ export function installAddLineShortcut(
     [isMac ? { key: "d", metaKey: true } : { key: "d", ctrlKey: true }, duplicateAfter],
   ]);
 }
-
-export function installHistoryShortcuts(
-  shortcuts: TalkShortcuts, undo: () => void, redo: () => void, isMac: boolean,
-) {
-  const binding = isMac ? { key: "z", metaKey: true } : { key: "z", ctrlKey: true };
-  return shortcuts.registerAll([
-    [binding, undo],
-    [{ ...binding, shiftKey: true }, redo],
-  ]);
-}
