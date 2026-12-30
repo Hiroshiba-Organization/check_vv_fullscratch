@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
+import { Label } from "reka-ui";
+import { createSongEngine, type SongEngine, type SongNote } from "../service/songEngine";
+import { useSongVoice } from "./useSongVoice";
 
 const pitches = ["C5", "B4", "A♯4", "A4", "G♯4", "G4", "F♯4", "F4", "E4", "D♯4", "D4", "C♯4", "C4"];
 const steps = 16;
-type Note = { pitch: string; start: number; length: number; lyric: string };
-const notes = ref<Note[]>([]);
-const selected = ref<Note>();
+const notes = ref<SongNote[]>([]);
+const selected = ref<SongNote>();
 const message = ref("");
+
+const props = defineProps<{ engine?: SongEngine }>();
+const { styles, teacherId, voiceId, tempo, active, status, guidance, connect, sing, stop } =
+  useSongVoice(props.engine ?? createSongEngine(), notes);
 
 // マス番号は表示と同じ 1 始まり。1 列につき発音できるのは 1 音だけ。
 const timeline = computed(() => {
-  const slots = Array<Note | undefined>(steps + 1);
+  const slots = Array<SongNote | undefined>(steps + 1);
   for (const note of notes.value) slots.fill(note, note.start, note.start + note.length);
   return slots;
 });
@@ -39,7 +45,7 @@ function activate(pitch: string, step: number) {
   selected.value = timeline.value[step];
 }
 
-function remove(note: Note) {
+function remove(note: SongNote) {
   notes.value.splice(notes.value.indexOf(note), 1);
   if (selected.value === note) selected.value = undefined;
   message.value = "";
@@ -89,6 +95,29 @@ function cellLabel(pitch: string, step: number) {
       <h1>ソング</h1>
       <span aria-live="polite">{{ notes.length }} 音</span>
     </header>
+    <section class="voice" aria-label="ソングの歌声">
+      <button v-if="!styles" :disabled="!!active" @click="connect">エンジンに接続</button>
+      <template v-else>
+        <Label for="song-teacher">歌い方</Label>
+        <select id="song-teacher" v-model="teacherId">
+          <option v-for="style in styles.teachers" :key="style.id" :value="style.id">
+            {{ style.speakerName }}（{{ style.styleName }}）
+          </option>
+        </select>
+        <Label for="song-voice">歌声</Label>
+        <select id="song-voice" v-model="voiceId">
+          <option v-for="style in styles.voices" :key="style.id" :value="style.id">
+            {{ style.speakerName }}（{{ style.styleName }}）
+          </option>
+        </select>
+        <Label for="song-tempo">テンポ（BPM）</Label>
+        <input id="song-tempo" v-model.number="tempo" type="number" min="1" step="any">
+        <button :disabled="!!active || !!guidance" @click="sing(false)">再生</button>
+        <button :disabled="!!active || !!guidance" @click="sing(true)">WAV 書き出し</button>
+      </template>
+      <button v-if="active" @click="stop">停止</button>
+      <span aria-live="polite">{{ status || guidance }}</span>
+    </section>
     <p>クリックまたは矢印キーと Enter で音符を追加・選択します。Delete で削除できます。入力内容は保存されません。</p>
     <div class="roll">
       <table ref="roll" aria-label="ピアノロール">
@@ -120,7 +149,7 @@ function cellLabel(pitch: string, step: number) {
     <div class="properties">
       <template v-if="selected">
         <strong>{{ selected.pitch }}・{{ selected.start }}マス目</strong>
-        <label>歌詞 <input v-model="selected.lyric" type="text"></label>
+        <label>歌詞 <input v-model="selected.lyric" type="text" @compositionstart="stop"></label>
         <label>長さ
           <select v-model="selected.length">
             <option v-for="length in maxLength" :key="length" :value="length">{{ length }} マス</option>
@@ -180,13 +209,18 @@ td button.note { background: #ace595; }
 td button.selected { color: white; background: #247338; }
 td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
 
-.properties {
+.voice, .properties {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   margin: 18px;
 }
+
+.voice { gap: 8px; font-size: 14px; }
+.voice select { max-width: 100%; }
+.voice input { flex: none; width: 5em; }
+.voice button:disabled { opacity: 0.55; cursor: default; }
 
 input, select {
   border: 1px solid #aabbb0;
@@ -197,5 +231,5 @@ input, select {
 }
 
 input { width: 9em; }
-.remove { width: auto; padding: 0 12px; font-size: 15px; }
+.voice button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
 </style>

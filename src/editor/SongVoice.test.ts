@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { flushPromises, mount } from "@vue/test-utils";
+import { h, KeepAlive, nextTick, ref } from "vue";
+import { afterEach, expect, test, vi } from "vitest";
+import type { SongEngine } from "../service/songEngine";
+import SongEditor from "./SongEditor.vue";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function setup() {
+  const wav = new Blob(["歌声"], { type: "audio/wav" });
+  const styles = {
+    teachers: [
+      { id: 0, speakerName: "甲", styleName: "通常" },
+      { id: 1, speakerName: "乙", styleName: "通常" },
+    ],
+    voices: [
+      { id: 2, speakerName: "丙", styleName: "通常" },
+      { id: 3, speakerName: "丁", styleName: "通常" },
+    ],
+    frameRate: 93.75,
+  };
+  const engine = {
+    listStyles: vi.fn<SongEngine["listStyles"]>().mockResolvedValue(styles),
+    synthesize: vi.fn<SongEngine["synthesize"]>().mockResolvedValue(wav),
+  };
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const createURL = vi.fn(() => "blob:歌声");
+  const revokeURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createURL;
+    static revokeObjectURL = revokeURL;
+  });
+  const download = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    download(this.download);
+  });
+  const visible = ref(true);
+  const editor = mount({
+    render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
+  });
+  async function click(name: string) {
+    const button = editor.findAll("section button").find(b => b.text() === name);
+    if (!button) throw new Error(name);
+    await button.trigger("click");
+    await flushPromises();
+  }
+  async function addNote() {
+    await editor.get('button[aria-label^="C4・2マス目・"]').trigger("click");
+    await editor.get('input[type="text"]').setValue("あ");
+  }
+  return { editor, visible, click, addNote, engine, styles, wav, play, pause, createURL, revokeURL, download };
+}
+
+test("接続してから歌い方・歌声・テンポを選び、入力した歌詞で再生、停止、WAV 保存できる", async () => {
+  const { editor, addNote, click, engine, play, pause, createURL, revokeURL, download, wav } = setup();
+  await addNote();
+  expect(engine.listStyles).not.toHaveBeenCalled();
+  await click("エンジンに接続");
+  await editor.get<HTMLSelectElement>("#song-teacher").setValue("1");
+  await editor.get<HTMLSelectElement>("#song-voice").setValue("3");
+  await editor.get<HTMLInputElement>("#song-tempo").setValue("95");
+  await editor.get<HTMLSelectElement>(".properties select").setValue("2");
+  await click("再生");
+  expect(engine.synthesize).toHaveBeenCalledWith(
+    [{ pitch: "C4", start: 2, length: 2, lyric: "あ" }],
+    { teacherId: 1, voiceId: 3, tempo: 95, frameRate: 93.75 },
+    expect.any(AbortSignal),
+  );
+  expect(play).toHaveBeenCalledOnce();
+  expect(editor.text()).toContain("再生中");
+  await click("停止");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(revokeURL).toHaveBeenCalledWith("blob:歌声");
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  await click("WAV 書き出し");
+  expect(createURL).toHaveBeenLastCalledWith(wav);
+  expect(download).toHaveBeenCalledWith("ソング.wav");
+  expect(play).toHaveBeenCalledOnce();
+  vi.runAllTimers();
+  expect(revokeURL).toHaveBeenCalledTimes(2);
+  editor.unmount();
+});
+
+test.each(["停止", "歌詞", "削除", "歌声", "テンポ", "画面切替"])("%s 後に届いた合成結果を破棄する", async action => {
+  const { editor, addNote, click, engine, play, visible, download, wav } = setup();
+  await click("エンジンに接続");
+  await addNote();
+  let finish!: (value: Blob) => void;
+  engine.synthesize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click(action === "停止" || action === "削除" ? "WAV 書き出し" : "再生");
+  const signal = engine.synthesize.mock.calls[0][2];
+  switch (action) {
+    case "停止": await click("停止"); break;
+    case "歌詞": await editor.get('input[type="text"]').setValue("い"); break;
+    case "削除": await editor.get("button.remove").trigger("click"); break;
+    case "歌声": await editor.get<HTMLSelectElement>("#song-voice").setValue("3"); break;
+    case "テンポ": await editor.get<HTMLInputElement>("#song-tempo").setValue("100"); break;
+    case "画面切替": visible.value = false; await nextTick(); break;
+  }
+  expect(signal?.aborted).toBe(true);
+  finish(wav);
+  await flushPromises();
+  expect(play).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  editor.unmount();
+});
+
+test("接続失敗や未対応のときは再接続でき、入力不足を合成前に案内する", async () => {
+  const { editor, click, engine, styles } = setup();
+  engine.listStyles.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ ...styles, voices: [] });
+  await click("エンジンに接続");
+  expect(editor.text()).toContain("接続できません");
+  await click("エンジンに接続");
+  expect(editor.text()).toContain("歌声に対応");
+  await click("エンジンに接続");
+  expect(editor.text()).toContain("音符を追加");
+  await editor.get("td button").trigger("click");
+  expect(editor.text()).toContain("歌詞を入力");
+  await editor.get('input[type="text"]').setValue("あ");
+  await editor.get<HTMLInputElement>("#song-tempo").setValue("");
+  expect(editor.text()).toContain("テンポを");
+  await click("再生");
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await editor.get<HTMLInputElement>("#song-tempo").setValue("120");
+  engine.synthesize.mockRejectedValueOnce(new Error());
+  await click("再生");
+  expect(editor.text()).toContain("合成できません");
+  editor.unmount();
+});
