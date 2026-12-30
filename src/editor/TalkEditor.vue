@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onUnmounted, reactive, ref } from "vue";
 import { Label } from "reka-ui";
-import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
+import { installAddLineShortcut, installHistoryShortcuts, TalkShortcuts } from "./talkShortcuts";
 import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
 import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 import TalkParameterPanel from "./TalkParameterPanel.vue";
+import TalkTextInput from "./TalkTextInput.vue";
+import { useEditHistory } from "./useEditHistory";
 import { useTalkVoice } from "./useTalkVoice";
 import { newLines, type TalkLine } from "./editingData";
 
@@ -21,13 +23,13 @@ const selectedLine = computed(() => lines.value[selected.value]);
 const styleId = computed({
   get: () => selectedLine.value.styleId ?? styles.value[0]?.id,
   set(id: number) {
-    markEdited();
-    selectedLine.value.styleId = id;
+    if (selectedLine.value.styleId !== id) replaceLine(selected.value, { ...selectedLine.value, styleId: id });
   },
 });
 
 function selectLine(index: number) {
   if (selected.value !== index) {
+    endGroup();
     stop();
     selected.value = index;
   }
@@ -64,9 +66,10 @@ function synthesize(download: boolean) {
   return speak(selectedLine.value, filename);
 }
 
-function adjust(values?: TalkAdjustments) {
-  markEdited();
-  selectedLine.value.adjustments = values;
+function adjust(values?: TalkAdjustments, key?: keyof TalkAdjustments) {
+  const line = selectedLine.value;
+  if (key && line.adjustments?.[key] === values?.[key]) return;
+  replaceLine(selected.value, { ...line, adjustments: values }, key && `${line.id}:${key}`);
 }
 
 const reading = ref<TalkFileFormat>();
@@ -75,6 +78,7 @@ let editRevision = 0;
 
 function markEdited() {
   editRevision++;
+  beforeInput = undefined;
   emit("edited");
   stop();
 }
@@ -116,8 +120,9 @@ async function loadText(file: File, format: TalkFileFormat) {
       first.styleId !== undefined || first.adjustments !== undefined;
     if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
     markEdited();
+    clear();
     lines.value.splice(0, lines.value.length, ...texts.map(text => ({ id: nextId++, text })));
-    await focusLine(0);
+    await focusLine({ index: 0 });
   } catch (error) {
     fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
   } finally {
@@ -125,16 +130,77 @@ async function loadText(file: File, format: TalkFileFormat) {
   }
 }
 
-async function focusLine(index: number) {
+type Position = { index: number; start?: number; end?: number; direction?: "forward" | "backward" | "none" };
+type LineState = { index: number; line?: TalkLine; position: Position };
+const list = ref<HTMLOListElement>();
+const composing = ref(false);
+let beforeInput: Position | undefined;
+
+function field(index: number) {
+  const line = lines.value[index];
+  if (line) return list.value?.querySelector<HTMLInputElement>(`#line-${line.id}`);
+}
+
+function position(index = selected.value): Position {
+  const input = field(index);
+  return {
+    index, start: input?.selectionStart ?? undefined, end: input?.selectionEnd ?? undefined,
+    direction: input?.selectionDirection ?? undefined,
+  };
+}
+
+async function focusLine({ index, start, end, direction }: Position) {
   selectLine(index);
   await nextTick();
-  document.getElementById(`line-${lines.value[index].id}`)?.focus();
+  const input = field(index);
+  input?.focus();
+  if (start !== undefined && end !== undefined) input?.setSelectionRange(start, end, direction);
+}
+
+// 一度の編集で変わるのは一行だけ。挿入前と削除後はその位置に行がない。
+function apply(from: LineState, to: LineState) {
+  markEdited();
+  if (from.line && to.line) lines.value[to.index] = to.line;
+  else if (to.line) lines.value.splice(to.index, 0, to.line);
+  else lines.value.splice(to.index, 1);
+}
+
+const { record, clear, endGroup, canUndo, canRedo, undo, redo } = useEditHistory<LineState>((from, to) => {
+  apply(from, to);
+  focusLine(to.position);
+});
+
+function edit(from: LineState, to: LineState, group?: string) {
+  record(from, to, group);
+  apply(from, to);
+  if (from.line?.id !== to.line?.id) return focusLine(to.position);
+}
+
+function replaceLine(index: number, line: TalkLine, group?: string, prior = position(), next = prior) {
+  edit({ index, line: lines.value[index], position: prior }, { index, line, position: next }, group);
+}
+
+function startComposition(index: number) {
+  composing.value = true;
+  endGroup();
+  markEdited();
+  beforeInput = position(index);
+}
+
+function changeText(index: number, text: string) {
+  const prior = beforeInput ?? { index };
+  beforeInput = undefined;
+  const line = lines.value[index];
+  if (line.text === text) return;
+  replaceLine(index, { ...line, text }, `${line.id}:text`, prior, position(index));
 }
 
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
-  markEdited();
-  lines.value.splice(index + 1, 0, { ...content, id: nextId++ });
-  return focusLine(index + 1);
+  const next = index + 1;
+  return edit(
+    { index: next, position: position() },
+    { index: next, line: { ...content, id: nextId++ }, position: { index: next } },
+  );
 }
 
 function duplicateAfter(index: number) {
@@ -143,33 +209,78 @@ function duplicateAfter(index: number) {
 }
 
 function remove(index: number) {
-  markEdited();
-  if (lines.value.length === 1) {
-    lines.value[0] = { id: nextId++, text: "" };
-  } else {
-    lines.value.splice(index, 1);
+  const line = lines.value.length === 1 ? { id: nextId++, text: "" } : undefined;
+  // 残る入力欄は同じ DOM 要素を使うので、やり直すときの選択範囲も記録する。
+  let next: Position = { index: 0 };
+  if (!line) {
+    next = index === lines.value.length - 1 ? position(index - 1) : { ...position(index + 1), index };
   }
-  return focusLine(Math.min(index, lines.value.length - 1));
+  return edit(
+    { index, line: lines.value[index], position: position() },
+    { index, line, position: next },
+  );
 }
 
+const isMac = navigator.platform.startsWith("Mac");
 const shortcuts = new TalkShortcuts();
-onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, navigator.platform.startsWith("Mac")));
+const historyShortcuts = new TalkShortcuts();
+onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, isMac));
+onUnmounted(installHistoryShortcuts(historyShortcuts, undo, redo, isMac));
 
-function onKeydown(event: KeyboardEvent, index: number) {
+// 画面切り替え直後は、トーク画面の外にある共通ボタンにフォーカスが残る。
+const editor = ref<HTMLElement>();
+let host: HTMLElement | null | undefined;
+function onSharedButtonKeydown(event: KeyboardEvent) {
+  if (event.target instanceof HTMLButtonElement && !editor.value?.contains(event.target)) {
+    onKeydown(event, selected.value, historyShortcuts);
+  }
+}
+function detachShortcuts() {
+  host?.removeEventListener("keydown", onSharedButtonKeydown, true);
+  host = undefined;
+}
+onActivated(() => {
+  host = editor.value?.parentElement;
+  host?.addEventListener("keydown", onSharedButtonKeydown, true);
+});
+onBeforeUnmount(detachShortcuts);
+onDeactivated(() => {
+  detachShortcuts();
+  composing.value = false;
+  beforeInput = undefined;
+  endGroup();
+});
+
+function onKeydown(event: KeyboardEvent, index: number, bindings = shortcuts) {
   // 変換確定時に isComposing が先に false になる環境もある。
-  if (event.isComposing || event.keyCode === 229) return;
-  const action = shortcuts.get(event);
+  if (composing.value || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+  const action = bindings.get(event);
   if (!action) return;
   event.preventDefault();
   if (!event.repeat) action(index);
 }
+
+function onBeforeInput(event: InputEvent, index: number) {
+  if (composing.value || event.isComposing) return;
+  if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+    event.preventDefault();
+    if (event.inputType === "historyUndo") undo();
+    else redo();
+  } else {
+    beforeInput = position(index);
+  }
+}
 </script>
 
 <template>
-  <main>
+  <main ref="editor" @keydown.capture="onKeydown($event, selected, historyShortcuts)" @focusout="endGroup">
     <header>
       <h1>トーク</h1>
       <span aria-live="polite">{{ lines.length }} 行</span>
+      <div class="history">
+        <button :disabled="composing || !canUndo" @click="undo">元に戻す</button>
+        <button :disabled="composing || !canRedo" @click="redo">やり直す</button>
+      </div>
       <div class="text-files">
         <button :disabled="!!reading" @click="chooseText('text')">
           {{ reading === "text" ? "読み込み中…" : "テキスト読み込み" }}
@@ -218,16 +329,20 @@ function onKeydown(event: KeyboardEvent, index: number) {
         :values="selectedLine.adjustments"
         @adjust="adjust"
       />
-      <ol @input="markEdited" @compositionstart="markEdited">
+      <ol ref="list">
         <li v-for="(line, index) in lines" :key="line.id" :aria-current="styles.length && index === selected ? true : undefined">
           <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
-          <input
+          <TalkTextInput
             :id="`line-${line.id}`"
-            v-model="line.text"
-            placeholder="文章を入力"
+            :model-value="line.text"
+            @update:model-value="changeText(index, $event)"
+            @beforeinput="onBeforeInput($event, index)"
+            @compositionstart="startComposition(index)"
+            @compositionend="composing = false"
+            @change="composing = false"
             @focus="selectLine(index)"
             @keydown="onKeydown($event, index)"
-          >
+          />
           <button :aria-label="`${index + 1}行目の後に追加`" title="この行の後に追加" @click="addAfter(index)">＋</button>
           <button :aria-label="`${index + 1}行目を削除`" title="この行を削除" @click="remove(index)">−</button>
         </li>
@@ -242,10 +357,13 @@ header {
   row-gap: 0;
 }
 
-.text-files {
+.history, .text-files {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.text-files {
   margin: 6px 0 6px auto;
 }
 
@@ -265,14 +383,14 @@ header {
   padding: 6px;
 }
 
-.voice button:disabled {
+.history button:disabled, .voice button:disabled {
   opacity: 0.55;
   cursor: default;
 }
 
 li[aria-current] { border-left-color: #58b740; }
 
-.text-files button, .voice button {
+.history button, .text-files button, .voice button {
   width: auto;
   padding: 0 10px;
   font-size: 14px;

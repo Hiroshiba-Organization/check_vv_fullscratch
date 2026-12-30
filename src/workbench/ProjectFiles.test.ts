@@ -169,3 +169,71 @@ test("先に開始した文章取り込みが後から終わっても、新し�
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
   app.unmount();
 });
+
+test.each(["テキスト読み込み", "編集データを開く"])("%s 中に元に戻すと編集を優先し、読み込み成功後は履歴を引き継がない", async name => {
+  const { app, open, click, button, confirm } = setup();
+  const file = name === "テキスト読み込み" ? new TextEncoder().encode("朝").buffer : raw(project);
+  await app.get("ol input").setValue("編集");
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }), name);
+  await click("元に戻す");
+  finish(file);
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(app.get('[role="alert"]').text()).toContain("編集");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  await click("やり直す");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("編集");
+  await open(file, name);
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
+  expect(button("元に戻す").element.disabled).toBe(true);
+  expect(button("やり直す").element.disabled).toBe(true);
+  app.unmount();
+});
+
+test("ソングではトークの履歴に触れず、切り替えて戻ると直前の編集を取り消せる", async () => {
+  const { app, click } = setup();
+  await app.get("ol input").setValue("元の文章");
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+  app.get(".properties input").element.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  await click("トーク");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("元の文章");
+  await click("元に戻す");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  app.unmount();
+});
+
+test.each(["Win32", "MacIntel"])("%s の上部ボタンでトーク表示中だけ取り消しとやり直しを扱う", async platform => {
+  vi.stubEnv("VITE_ENABLE_SONG", "true");
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  const app = mount(EditorWorkbench, { attachTo: document.body });
+  const [talk, song] = app.findAll<HTMLButtonElement>("nav button");
+  const save = app.findAll("button").find(item => item.text() === "編集データを保存")!;
+  const text = () => app.get<HTMLInputElement>("ol input").element.value;
+  async function press(button: HTMLButtonElement, shiftKey = false) {
+    button.focus();
+    const event = new KeyboardEvent("keydown", {
+      key: "z", ctrlKey: platform === "Win32", metaKey: platform === "MacIntel",
+      shiftKey, bubbles: true, cancelable: true,
+    });
+    button.dispatchEvent(event);
+    await flushPromises();
+    return event.defaultPrevented;
+  }
+  await app.get("ol input").setValue("入力した台本");
+  await song.trigger("click");
+  expect(await press(song.element)).toBe(false);
+  expect(await press(save.element)).toBe(false);
+  await talk.trigger("click");
+  expect(text()).toBe("入力した台本");
+  expect(await press(talk.element)).toBe(true);
+  expect(text()).toBe("");
+  expect(await press(talk.element, true)).toBe(true);
+  expect(text()).toBe("入力した台本");
+  expect(await press(save.element)).toBe(true);
+  expect(text()).toBe("");
+  app.unmount();
+});

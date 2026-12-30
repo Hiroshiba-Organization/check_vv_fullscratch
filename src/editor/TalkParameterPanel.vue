@@ -3,11 +3,11 @@ import { Label } from "reka-ui";
 import { talkParameters, type TalkAdjustments } from "../service/talkEngine";
 
 const props = defineProps<{ lineNumber: number; values?: TalkAdjustments }>();
-const emit = defineEmits<{ adjust: [values?: TalkAdjustments] }>();
+const emit = defineEmits<{ adjust: [values?: TalkAdjustments, key?: keyof TalkAdjustments] }>();
 
 function change(key: keyof TalkAdjustments, event: Event) {
   const slider = event.currentTarget as HTMLInputElement;
-  emit("adjust", { ...props.values, [key]: slider.valueAsNumber });
+  emit("adjust", { ...props.values, [key]: slider.valueAsNumber }, key);
 }
 </script>
 
