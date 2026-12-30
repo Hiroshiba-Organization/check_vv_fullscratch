@@ -34,15 +34,16 @@ export class ShortcutRegistry<Action = () => void> {
     return this.actions.get(shortcutName(shortcut));
   }
 
-  // 元の登録に触れず、キーの交換も含めて一括で検査する。
-  withReassignedKeys(changes: [Shortcut, Shortcut][]) {
+  // 元の登録に触れず、キーの交換と解除（undefined）を一括で検査する。
+  withReassignedKeys(changes: [Shortcut, Shortcut | undefined][]) {
     const next = new ShortcutRegistry<Action>();
     for (const [name, action] of this.actions) next.actions.set(name, action);
-    const bindings = changes.map(([from, to]): [Shortcut, Action] => {
+    const bindings: [Shortcut, Action][] = [];
+    for (const [from, to] of changes) {
       const name = shortcutName(from);
       if (!next.actions.delete(name)) throw new Error(`ショートカット「${name}」は未登録です`);
-      return [to, this.actions.get(name)!];
-    });
+      if (to !== undefined) bindings.push([to, this.actions.get(name)!]);
+    }
     next.registerAll(bindings);
     return next;
   }

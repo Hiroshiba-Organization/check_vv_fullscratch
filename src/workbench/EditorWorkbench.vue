@@ -138,6 +138,7 @@ onUnmounted(() => {
         :shortcuts="shortcuts"
         :is-mac="isMac"
         @apply="activeShortcuts = $event"
+        @create="startNew"
       />
     </div>
   </div>

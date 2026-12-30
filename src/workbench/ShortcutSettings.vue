@@ -7,27 +7,40 @@ import { shortcutName, type ShortcutRegistry } from "../base/shortcuts";
 import { projectKeys } from "./projectShortcuts";
 
 const props = defineProps<{ shortcuts: ShortcutRegistry; isMac: boolean }>();
-const emit = defineEmits<{ apply: [shortcuts: ShortcutRegistry] }>();
+const emit = defineEmits<{ apply: [shortcuts: ShortcutRegistry]; create: [] }>();
 const storageKey = "vv-fullscratch.projectShortcuts";
 const keys = projectKeys(props.isMac);
-const defaults = { save: shortcutName(keys.save), open: shortcutName(keys.open) };
+const defaults = { save: shortcutName(keys.save), open: shortcutName(keys.open), create: "" };
 const choices = new Map([keys.save, keys.open, "F2", "F8", "F9"].map(key => [shortcutName(key), key]));
-const labels = { save: "編集データを保存", open: "編集データを開く" };
+const labels = { save: "編集データを保存", open: "編集データを開く", create: "新規作成" };
 const visible = ref(false);
 const warning = ref("");
 const error = ref("");
 let current = defaults;
 
+function readKey(name: unknown) {
+  if (typeof name !== "string" || (name !== "" && !choices.has(name))) {
+    throw new Error("候補からキーを選んでください。");
+  }
+  return name;
+}
+
 function prepare(value: unknown) {
-  if (!value || typeof value !== "object" || !("save" in value) || !("open" in value)
-    || typeof value.save !== "string" || typeof value.open !== "string") {
+  if (!value || typeof value !== "object" || !("save" in value) || !("open" in value)) {
     throw new Error("設定の形式が正しくありません。");
   }
-  const save = choices.get(value.save);
-  const open = choices.get(value.open);
-  if (!save || !open) throw new Error("候補からキーを選んでください。");
-  const shortcuts = props.shortcuts.withReassignedKeys([[keys.save, save], [keys.open, open]]);
-  return { shortcuts, settings: { save: value.save, open: value.open } };
+  const settings = {
+    save: readKey(value.save),
+    open: readKey(value.open),
+    create: "create" in value ? readKey(value.create) : defaults.create,
+  };
+  const shortcuts = props.shortcuts.withReassignedKeys([
+    [keys.save, choices.get(settings.save)],
+    [keys.open, choices.get(settings.open)],
+  ]);
+  const create = choices.get(settings.create);
+  if (create) shortcuts.register(create, () => emit("create"));
+  return { shortcuts, settings };
 }
 
 try {
@@ -71,7 +84,7 @@ function capture(event: KeyboardEvent) {
   event.preventDefault();
   if (history || event.repeat || !(event.target instanceof HTMLSelectElement)) return;
   const action = event.target.name;
-  if (action === "save" || action === "open") draft.value[action] = name;
+  if (action === "save" || action === "open" || action === "create") draft.value[action] = name;
 }
 
 watch(visible, (open, _, onCleanup) => {
@@ -97,6 +110,7 @@ watch(visible, (open, _, onCleanup) => {
         <label v-for="(label, action) in labels" :key="action">
           {{ label }}
           <select v-model="draft[action]" :name="action">
+            <option value="">未割り当て</option>
             <option v-for="key in choices.keys()" :key="key" :value="key">{{ key.replace("Meta+", "⌘") }}</option>
           </select>
         </label>
