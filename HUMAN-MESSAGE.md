@@ -1,0 +1,40 @@
+- must
+	- VOICEVOXエディタ`VOICEVOX/voicevox`のフルスクラッチを行い、メンテナンスしやすいものに作り直す
+	- 開発リポジトリは`Hiroshiba-Organization/check_vv_fullscratch`
+	- Githubを通してメンテすることを前提に仕組みを作る
+	- Githubのmainブランチの変更はPRのsquash マージのみによって行われる
+	- Github issueが先に存在するようにし、issueに紐づかないPRは作らない
+	- issue作成・issueクローズ・PR作成・PRクローズ・PRマージなど、必要であれば自由に行う
+	- 人とのやり取り・ドキュメント・コメント・エラーログは基本的に日本語にする
+	- VuexやPiniaなどの状態管理ライブラリを使わない
+	- Vue・electron・typescript・pnpm・eslintを使う
+	- Reka UIを使う
+	- Quasarは使わない
+	- デザインやUXやUIは変更するのに必須級の理由がある場合のみ変更する、Quasarのデフォルトデザインから脱することは理由に入る
+	- デプロイはGithub Workflowのworkflow_dispatchで行う
+- should
+	- 開発自体を効率化していく
+	- 開発にかかったAIコストも効率化対象に含める
+	- あとから振り返られるように日誌を作る、日誌はあとから変えない
+	- 開発が複数並列していても困らない仕組みにする
+	- 作りかけの機能もmainブランチに入れる、その際はfeatureフラグが建っている場合のみ利用可能にする
+	- ショートカットキー登録機能に対応する
+	- プラグイン機構に対応する
+- want
+	- VSCodeのようにbase・service・editor・workbenchに分け、同階層か上流にのみ依存できるようにする
+	- 各階層にはその階層からしか使われない上流要素があればその階層内に定義しても良い、例えばservice内にbaseを定義するなど
+	- 各要素にはその要素からしか使われない上流要素があればその要素内に定義しても良い、例えばserviceA内にbaseAを定義するなど
+	- serviceは依存順に初期化順になるよう設計する
+	- serviceは基本的にシングルトンインスタンスにする
+	- serviceはDI可能にする
+	- serviceはVSCodeの拡張機能のようなプラグイン機構からも使えるように設計する
+	- editorはトーク用・ソング用のみがある
+	- workbenchはelectron用・ブラウザー用のみがある
+- can
+	- Github issueは人が作ることもある
+	- ライブラリのエラーログなど手間のわりに恩恵が少ないものは日本語以外のままでも良い
+	- VOICEVOXエディタの元のアクセシビリティはかなり適当なので、デザインやUXやUIとは違って変更しても良い
+- memo
+	- Githubにはmege queueが設定されている
+	- 開発・メンテはAIが主体的に行い、基本的に`afg`で進行する
+	- Codexは`CODEX_HOME="$HOME/.codex-check_vv_fullscratch/"`として実行されている
