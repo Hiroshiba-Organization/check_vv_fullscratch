@@ -94,6 +94,36 @@ test("Chrome で行の複製を取り消してやり直し、キー操作で保�
   assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
 });
 
+test("Chrome で入力欄を離れて選択行を再生・停止し、元のカーソル位置で編集を続ける", async t => {
+  const wav = silentWav(4);
+  const texts = [];
+  const page = await openEditor(t, (route, { pathname, searchParams }) => {
+    if (pathname === "/audio_query") texts.push(searchParams.get("text"));
+    return respondToTalk(route, pathname, wav);
+  });
+  const rows = await enterLines(page, ["朝", "昼ごはん", "夜"]);
+  await page.getByRole("button", { name: "エンジンに接続" }).click();
+  await page.getByRole("combobox", { name: "対象行" }).waitFor();
+  const input = rows.nth(1);
+  await input.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  const row = page.getByRole("listitem").nth(1);
+  assert.ok(await row.evaluate(isFocused));
+  await page.keyboard.press("Space");
+  const playing = page.getByRole("status").filter({ hasText: "再生中" });
+  await playing.waitFor();
+  await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "停止", exact: true }).waitFor({ state: "hidden" });
+  assert.deepEqual(texts, ["昼ごはん"]);
+  assert.ok(await row.evaluate(isFocused));
+  await page.keyboard.press("Enter");
+  assert.ok(await input.evaluate(isFocused));
+  await page.keyboard.insertText("の");
+  assert.equal(await input.inputValue(), "昼のごはん");
+  assert.equal(await rows.count(), 3);
+});
+
 test("Chrome で中央の行から Tab で話者と再生に移動し、再生・停止・WAV 保存ができる", async t => {
   const wav = silentWav(3);
   const requests = [];
