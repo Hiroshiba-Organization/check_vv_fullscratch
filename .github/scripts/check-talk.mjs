@@ -37,7 +37,7 @@ test("Chrome で台本を保存し、再読み込み後に開くと空行を含�
   assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), lines);
 });
 
-test("Chrome でキーボードから中央の行と話者を選び、再生・停止・WAV 保存ができる", async t => {
+test("Chrome で中央の行から Tab で話者と再生に移動し、再生・停止・WAV 保存ができる", async t => {
   const wav = silentWav(3);
   const requests = [];
   const page = await openEditor(t, (route, { pathname, searchParams }) => {
@@ -49,10 +49,16 @@ test("Chrome でキーボードから中央の行と話者を選び、再生・�
   assert.deepEqual(requests, []);
   const voice = page.getByRole("region", { name: "トークの音声" });
   const button = name => voice.getByRole("button", { name, exact: true });
+  const style = voice.getByRole("combobox", { name: "話者とスタイル" });
+  const isFocused = element => element === element.ownerDocument.activeElement;
   await button("エンジンに接続").press("Enter");
   await voice.getByRole("combobox", { name: "対象行" }).press("ArrowUp");
-  await voice.getByRole("combobox", { name: "話者とスタイル" }).press("ArrowDown");
-  await button("再生").press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await style.evaluate(isFocused), "Tab で話者とスタイルに移動する");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
+  assert.ok(await button("再生").evaluate(isFocused), "Tab で再生に移動する");
+  await page.keyboard.press("Enter");
   const playing = voice.getByRole("status").filter({ hasText: "再生中" });
   await playing.waitFor();
   await button("停止").press("Enter");
@@ -70,4 +76,55 @@ test("Chrome でキーボードから中央の行と話者を選び、再生・�
   assert.deepEqual(requests, [["GET", "/speakers", {}], ...synthesis, ...synthesis]);
   assert.equal(download.suggestedFilename(), "2行目.wav");
   assert.deepEqual(await readFile(await download.path()), wav);
+});
+
+test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの設定で合成した音声を順に結合して保存する", async t => {
+  const morning = silentWav(0.01);
+  const evening = silentWav(0.02);
+  const joined = silentWav(0.03);
+  const requests = [];
+  const adjustments = [];
+  let waves;
+  const page = await openEditor(t, (route, { pathname, searchParams }) => {
+    const request = route.request();
+    requests.push([request.method(), pathname, Object.fromEntries(searchParams)]);
+    if (pathname === "/synthesis") {
+      const { speedScale, pitchScale } = request.postDataJSON();
+      adjustments.push({ speedScale, pitchScale });
+    }
+    if (pathname === "/connect_waves") {
+      waves = request.postDataJSON();
+      return route.fulfill({ contentType: "audio/wav", body: joined });
+    }
+    return respondToTalk(route, pathname, searchParams.get("speaker") === "7" ? morning : evening);
+  });
+
+  await enterLines(page, ["朝", "", "　 ", "夜"]);
+  await page.getByRole("button", { name: "エンジンに接続" }).click();
+  const target = page.getByRole("combobox", { name: "対象行" });
+  await target.selectOption("1");
+  await page.getByRole("combobox", { name: "話者とスタイル" }).selectOption("7");
+  await page.getByRole("slider", { name: "話速" }).press("End");
+  await target.selectOption("4");
+  await page.getByRole("slider", { name: "音高" }).press("Home");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "全行を WAV に書き出す" }).click(),
+  ]);
+
+  assert.deepEqual(requests, [
+    ["GET", "/speakers", {}],
+    ["POST", "/audio_query", { speaker: "7", text: "朝" }],
+    ["POST", "/synthesis", { speaker: "7" }],
+    ["POST", "/audio_query", { speaker: "0", text: "夜" }],
+    ["POST", "/synthesis", { speaker: "0" }],
+    ["POST", "/connect_waves", {}],
+  ]);
+  assert.deepEqual(adjustments, [
+    { speedScale: 2, pitchScale: 0 },
+    { speedScale: 1, pitchScale: -0.15 },
+  ]);
+  assert.deepEqual(waves, [morning.toString("base64"), evening.toString("base64")]);
+  assert.equal(download.suggestedFilename(), "台本.wav");
+  assert.deepEqual(await readFile(await download.path()), joined);
 });
