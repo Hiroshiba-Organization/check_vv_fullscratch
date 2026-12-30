@@ -1,5 +1,8 @@
 import { invalidResponse } from "./engineRequest";
+import { checkBoundaries } from "./talkBoundary";
 import { hasMoraEdits, validTuning, type PhraseTuning } from "./talkMora";
+
+export type SourcePhrase = { length: number; initialAccent: number; fixedAccent?: number };
 
 /** accent は 1 始まり。句末の無音は moras に含めない。 */
 export type TalkAccentPhrase = PhraseTuning & {
@@ -7,6 +10,8 @@ export type TalkAccentPhrase = PhraseTuning & {
   accent: number;
   pause?: string;
   isInterrogative?: boolean;
+  // 区切りを変えた句のみ、区間内に末尾がある取得時の句を順に記録する。分割した前半では空になり得る。
+  sourceEnds?: readonly SourcePhrase[];
 };
 
 type Mora = {
@@ -71,12 +76,16 @@ export async function readAccentPhrases(response: Response): Promise<TalkAccentP
 
 // クエリの取得中に編集されても、合成を依頼された時点の指定を使う。
 export function checkedAccents(phrases: readonly TalkAccentPhrase[]) {
+  checkBoundaries(phrases);
   return phrases.map(phrase => {
     if (!validAccent(phrase.accent, phrase.moras.length)) {
       throw new Error("アクセント位置が句の範囲外です。");
     }
     if (!validTuning(phrase, phrase.moras.length)) throw new Error("モーラの調整値や対象を確認してください。");
-    return { ...phrase, moras: [...phrase.moras], moraData: phrase.moraData?.map(mora => ({ ...mora })) };
+    return {
+      ...phrase, moras: [...phrase.moras], moraData: phrase.moraData?.map(mora => ({ ...mora })),
+      sourceEnds: phrase.sourceEnds?.map(source => ({ ...source })),
+    };
   });
 }
 
@@ -86,15 +95,53 @@ export class AccentMismatchError extends Error {
   }
 }
 
+function regroup(phrases: EnginePhrase[], accents: readonly TalkAccentPhrase[]) {
+  const lengths = accents.flatMap(edit => edit.sourceEnds?.map(source => source.length) ?? [edit.moras.length]);
+  if (lengths.length !== phrases.length || phrases.some((phrase, i) => phrase.moras.length !== lengths[i])) {
+    throw new AccentMismatchError();
+  }
+
+  const ends = new Map<number, EnginePhrase>();
+  let end = 0;
+  for (const phrase of phrases) {
+    end += phrase.moras.length;
+    ends.set(end, phrase);
+  }
+  const moras = phrases.flatMap(phrase => phrase.moras);
+  end = 0;
+  const result = accents.map(edit => {
+    const start = end;
+    end += edit.moras.length;
+    const last = ends.get(end);
+    ends.delete(end);
+    return {
+      ...last, moras: moras.slice(start, end),
+      accent: last && edit.autoAccent ? last.accent : edit.accent,
+    };
+  });
+  // 取り除く区切りに、新しい読みで無音や疑問形が入っていたら結合しない。
+  for (const phrase of ends.values()) {
+    if (phrase.pause_mora || phrase.is_interrogative) throw new AccentMismatchError();
+  }
+  return result;
+}
+
 export function applyAccents(value: unknown, accents: readonly TalkAccentPhrase[]) {
-  const phrases = enginePhrases(value);
+  const current = enginePhrases(value);
+  const changed = accents.some(edit => edit.sourceEnds !== undefined);
+  const phrases = changed ? regroup(current, accents) : current;
   if (phrases.length !== accents.length || phrases.some((phrase, index) => {
     const edit = accents[index];
-    return phrase.moras.length !== edit.moras.length || phrase.moras.some((mora, i) => mora.text !== edit.moras[i]) ||
+    return phrase.moras.length !== edit.moras.length || phrase.moras.some((mora, i) => {
+      const saved = edit.moraData?.[i];
+      return mora.text !== edit.moras[i] || (changed && (mora.vowel !== saved?.vowel ||
+        (mora.consonant ?? undefined) !== saved?.consonant));
+    }) ||
       phrase.pause_mora?.text !== edit.pause || !!phrase.is_interrogative !== !!edit.isInterrogative;
   })) {
     throw new AccentMismatchError();
   }
+  if (changed) return phrases;
   if (phrases.every((phrase, i) => accents[i].autoAccent || phrase.accent === accents[i].accent)) return;
   return phrases.map((phrase, i) => accents[i].autoAccent ? phrase : { ...phrase, accent: accents[i].accent });
 }
