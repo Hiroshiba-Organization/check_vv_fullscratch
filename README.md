@@ -215,7 +215,11 @@ pnpm test
 pnpm build
 ```
 
-## edge ブラウザー版の手動配信
+## edge ブラウザー版の配信
+
+`main` が更新されると、[起動用ワークフロー](.github/workflows/dispatch-pages.yml)が
+[`workflow_dispatch`](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) で
+[Pages 配信](.github/workflows/pages.yml)を呼び出します。起動専用ジョブだけが `actions: write` を持ち、ソースコードの取得やビルドは行いません。
 
 PR とマージグループでは、Verify がビルド後に `dist/index.html` の JavaScript と CSS の相対パス、ファイルの存在とサイズを確認します。
 この検査では公開しません。ビルド済みなら `node .github/scripts/check-pages.mjs` で再確認できます。
@@ -227,8 +231,9 @@ PR とマージグループでは、Verify がビルド後に `dist/index.html` 
 
 ### 配信と確認
 
-1. **Actions → edge ブラウザー版を GitHub Pages に配信 → Run workflow** から `main` を選んで実行します。
+1. **Actions → main の更新を edge 配信に渡す** の実行概要から、配信の進行状況を開きます。起動に成功した時点では、公開はまだ完了していません。
 2. `deploy` が成功したら、実行結果の URL からトーク画面を開きます。`smoke` ジョブでも Chrome で「トーク」の見出しを確認します。
+3. 再配信が必要な場合は、**Actions → edge ブラウザー版を GitHub Pages に配信 → Run workflow** から `main` を選んで手動実行できます。
 
-配信対象は手動実行時の `main` から生成した `dist/` だけです。Electron 用の `dist-electron/` は含みません。
+配信対象は配信を呼び出した時点の `main` から生成した `dist/` だけです。Electron 用の `dist-electron/` は含みません。
 `smoke` が失敗した場合も配信は完了しています。公開 URL とログを確認してください。
