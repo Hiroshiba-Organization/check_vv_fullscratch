@@ -205,3 +205,35 @@ test("ソングではトークの履歴に触れず、切り替えて戻ると�
   expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
   app.unmount();
 });
+
+test.each(["Win32", "MacIntel"])("%s の上部ボタンでトーク表示中だけ取り消しとやり直しを扱う", async platform => {
+  vi.stubEnv("VITE_ENABLE_SONG", "true");
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  const app = mount(EditorWorkbench, { attachTo: document.body });
+  const [talk, song] = app.findAll<HTMLButtonElement>("nav button");
+  const save = app.findAll("button").find(item => item.text() === "編集データを保存")!;
+  const text = () => app.get<HTMLInputElement>("ol input").element.value;
+  async function press(button: HTMLButtonElement, shiftKey = false) {
+    button.focus();
+    const event = new KeyboardEvent("keydown", {
+      key: "z", ctrlKey: platform === "Win32", metaKey: platform === "MacIntel",
+      shiftKey, bubbles: true, cancelable: true,
+    });
+    button.dispatchEvent(event);
+    await flushPromises();
+    return event.defaultPrevented;
+  }
+  await app.get("ol input").setValue("入力した台本");
+  await song.trigger("click");
+  expect(await press(song.element)).toBe(false);
+  expect(await press(save.element)).toBe(false);
+  await talk.trigger("click");
+  expect(text()).toBe("入力した台本");
+  expect(await press(talk.element)).toBe(true);
+  expect(text()).toBe("");
+  expect(await press(talk.element, true)).toBe(true);
+  expect(text()).toBe("入力した台本");
+  expect(await press(save.element)).toBe(true);
+  expect(text()).toBe("");
+  app.unmount();
+});

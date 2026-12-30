@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onDeactivated, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onUnmounted, reactive, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, installHistoryShortcuts, TalkShortcuts } from "./talkShortcuts";
 import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
@@ -210,10 +210,14 @@ function duplicateAfter(index: number) {
 
 function remove(index: number) {
   const line = lines.value.length === 1 ? { id: nextId++, text: "" } : undefined;
-  const next = line ? 0 : Math.min(index, lines.value.length - 2);
+  // 残る入力欄は同じ DOM 要素を使うので、やり直すときの選択範囲も記録する。
+  let next: Position = { index: 0 };
+  if (!line) {
+    next = index === lines.value.length - 1 ? position(index - 1) : { ...position(index + 1), index };
+  }
   return edit(
     { index, line: lines.value[index], position: position() },
-    { index, line, position: { index: next } },
+    { index, line, position: next },
   );
 }
 
@@ -222,7 +226,26 @@ const shortcuts = new TalkShortcuts();
 const historyShortcuts = new TalkShortcuts();
 onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, isMac));
 onUnmounted(installHistoryShortcuts(historyShortcuts, undo, redo, isMac));
+
+// 画面切り替え直後は、トーク画面の外にある共通ボタンにフォーカスが残る。
+const editor = ref<HTMLElement>();
+let host: HTMLElement | null | undefined;
+function onSharedButtonKeydown(event: KeyboardEvent) {
+  if (event.target instanceof HTMLButtonElement && !editor.value?.contains(event.target)) {
+    onKeydown(event, selected.value, historyShortcuts);
+  }
+}
+function detachShortcuts() {
+  host?.removeEventListener("keydown", onSharedButtonKeydown, true);
+  host = undefined;
+}
+onActivated(() => {
+  host = editor.value?.parentElement;
+  host?.addEventListener("keydown", onSharedButtonKeydown, true);
+});
+onBeforeUnmount(detachShortcuts);
 onDeactivated(() => {
+  detachShortcuts();
   composing.value = false;
   beforeInput = undefined;
   endGroup();
@@ -250,7 +273,7 @@ function onBeforeInput(event: InputEvent, index: number) {
 </script>
 
 <template>
-  <main @keydown.capture="onKeydown($event, selected, historyShortcuts)" @focusout="endGroup">
+  <main ref="editor" @keydown.capture="onKeydown($event, selected, historyShortcuts)" @focusout="endGroup">
     <header>
       <h1>トーク</h1>
       <span aria-live="polite">{{ lines.length }} 行</span>

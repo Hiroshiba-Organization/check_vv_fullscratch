@@ -63,6 +63,26 @@ test("途中の行を追加・複製・削除しても、操作前後の文章�
   editor.unmount();
 });
 
+test.each([1, 2])("%i 行目の削除をやり直すと、残る行の選択範囲と方向が戻る", async removed => {
+  const { editor, click, rows } = setup();
+  await rows()[0].setValue("おはよう");
+  await rows()[0].trigger("keydown", { key: "Enter" });
+  await rows()[1].setValue("こんばんは");
+  const remaining = rows()[2 - removed].element;
+  remaining.focus();
+  remaining.setSelectionRange(1, 3, "backward");
+  await editor.get(`[aria-label="${removed}行目を削除"]`).trigger("click");
+  await click("元に戻す");
+  remaining.setSelectionRange(0, 1, "forward");
+  await click("やり直す");
+  expect(rows()).toHaveLength(1);
+  expect(document.activeElement).toBe(remaining);
+  expect(remaining.selectionStart).toBe(1);
+  expect(remaining.selectionEnd).toBe(3);
+  expect(remaining.selectionDirection).toBe("backward");
+  editor.unmount();
+});
+
 test("最後の行の削除とスタイル・調整値を復元し、合成中に元に戻すと停止する", async () => {
   const { editor, engine, click, rows, texts } = setup();
   await click("エンジンに接続");
