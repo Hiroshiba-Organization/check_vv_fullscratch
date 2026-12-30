@@ -2,9 +2,15 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccentMismatchError } from "../service/talkAccent";
 import type { TalkAccentPhrase, TalkEngine } from "../service/talkEngine";
+import { downloadBlob } from "./downloadBlob";
 import type { TalkLine } from "./editingData";
+import { playWav } from "./playWav";
 import TalkEditor from "./TalkEditor.vue";
+
+vi.mock("./playWav", () => ({ playWav: vi.fn() }));
+vi.mock("./downloadBlob", () => ({ downloadBlob: vi.fn() }));
 
 const reading = [
   { moras: ["ア", "メ"], accent: 1, pause: "、" },
@@ -12,6 +18,7 @@ const reading = [
 ];
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -116,5 +123,66 @@ test("再取得の失敗や空の結果では指定を残し、成功後だけ�
   expect(accents()).toEqual(["1", "2"]);
   await click("元に戻す");
   expect(accents()).toEqual(["2", "2"]);
+  editor.unmount();
+});
+
+test("単行と連続再生、単行と全行の WAV に調整値と指定を渡し、全行だけ残量も渡す", async () => {
+  const { editor, engine, click, moras } = setup([
+    { id: 0, text: "朝" },
+    { id: 1, text: "雨、飴？", styleId: 2, adjustments: { speedScale: 1.2 } },
+  ]);
+  await click("エンジンに接続");
+  await editor.get("#talk-target").setValue("2");
+  await click("アクセント句を取得");
+  expect(engine.getAccentPhrases).toHaveBeenCalledWith("雨、飴？", 2, expect.any(AbortSignal));
+  await moras()[1].setValue();
+  const expected = [
+    { ...reading[0], accent: 2, initialAccent: 1 },
+    { ...reading[1], initialAccent: 2 },
+  ];
+  const args = ["雨、飴？", 2, expect.any(AbortSignal), { speedScale: 1.2 }, expected];
+  await click("再生");
+  expect(engine.synthesize).toHaveBeenLastCalledWith(...args);
+  await click("停止");
+  await click("WAV 書き出し");
+  expect(engine.synthesize).toHaveBeenLastCalledWith(...args);
+  expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), "2行目.wav");
+  await editor.get("#talk-target").setValue("1");
+  await click("連続再生");
+  expect(engine.synthesize).toHaveBeenLastCalledWith("朝", 0, expect.any(AbortSignal), undefined);
+  vi.mocked(playWav).mock.calls[1][2]();
+  await flushPromises();
+  expect(engine.synthesize).toHaveBeenLastCalledWith(...args);
+  await click("停止");
+  await click("全行を WAV に書き出す");
+  expect(engine.synthesize).toHaveBeenLastCalledWith(...args, 32 * 1024 * 1024 - 3);
+  expect(downloadBlob).toHaveBeenLastCalledWith(expect.any(Blob), "台本.wav");
+  editor.unmount();
+});
+
+test("復元した指定で読みが合わなければ該当行を示し、再取得して再試行できる", async () => {
+  const saved = reading.map(phrase => ({ ...phrase, initialAccent: phrase.accent, accent: 2 }));
+  const { editor, engine, click, accents } = setup([
+    { id: 0, text: "" }, { id: 1, text: "雨、飴？", accents: saved },
+  ]);
+  await click("エンジンに接続");
+  engine.synthesize.mockRejectedValue(new AccentMismatchError());
+  for (const action of ["全行を WAV に書き出す", "連続再生"]) {
+    await click(action);
+    expect(editor.get(".voice").text()).toMatch(/2行目.*読みが変わりました/);
+  }
+  await editor.get("#talk-target").setValue("2");
+  expect(accents()).toEqual(["2", "2"]);
+  expect(engine.getAccentPhrases).not.toHaveBeenCalled();
+  await click("WAV 書き出し");
+  expect(editor.text()).toContain("取得し直してください");
+  expect(downloadBlob).not.toHaveBeenCalled();
+  expect(playWav).not.toHaveBeenCalled();
+  engine.synthesize.mockResolvedValue(new Blob(["wav"]));
+  await click("再取得して初期化");
+  expect(accents()).toEqual(["1", "2"]);
+  await click("WAV 書き出し");
+  expect(engine.synthesize).toHaveBeenLastCalledWith("雨、飴？", 0, expect.any(AbortSignal), undefined);
+  expect(downloadBlob).toHaveBeenCalledOnce();
   editor.unmount();
 });

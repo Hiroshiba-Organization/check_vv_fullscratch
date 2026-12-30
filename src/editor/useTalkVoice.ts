@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onDeactivated, ref, shallowRef } from "vue";
+import { AccentMismatchError } from "../service/talkAccent";
 import { WavSizeLimitError, type TalkAccentPhrase, type TalkEngine, type TalkStyle } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 import type { TalkLine } from "./editingData";
@@ -88,9 +89,11 @@ export function useTalkVoice(engine: TalkEngine) {
 
     let wav: Blob;
     try {
-      wav = await engine.synthesize(line.text, styleId, signal, line.adjustments);
-    } catch {
-      fail("音声を合成できません。エンジンの状態を確認してください。");
+      wav = line.accents
+        ? await engine.synthesize(line.text, styleId, signal, line.adjustments, line.accents)
+        : await engine.synthesize(line.text, styleId, signal, line.adjustments);
+    } catch (error) {
+      fail(error instanceof AccentMismatchError ? error.message : "音声を合成できません。エンジンの状態を確認してください。");
       return;
     }
     // エンジンが中断に間に合わなくても、古い行の音声は使わない。
@@ -136,7 +139,7 @@ export function useTalkVoice(engine: TalkEngine) {
       message.value = `${index + 1}行目を合成中…（全${lines.length}行）`;
       try {
         const wave = await engine.synthesize(line.text, line.styleId ?? defaultStyle, signal,
-          line.adjustments, undefined, remaining);
+          line.adjustments, line.accents, remaining);
         if (signal.aborted) return;
         remaining -= wave.size;
         if (remaining < 0) throw new WavSizeLimitError();
@@ -145,6 +148,7 @@ export function useTalkVoice(engine: TalkEngine) {
         if (error instanceof WavSizeLimitError) {
           return fail(`${index + 1}行目で音声の合計が 32 MiB を超えました。台本を分けてください。`);
         }
+        if (error instanceof AccentMismatchError) return fail(`${index + 1}行目 ${error.message}`);
         return fail(`${index + 1}行目の音声を合成できませんでした。`);
       }
     }

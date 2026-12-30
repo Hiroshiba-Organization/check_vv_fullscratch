@@ -67,6 +67,12 @@ export function checkedAccents(phrases: readonly TalkAccentPhrase[]) {
   });
 }
 
+export class AccentMismatchError extends Error {
+  constructor() {
+    super("読みが変わりました。アクセント句を取得し直してください。");
+  }
+}
+
 export function applyAccents(value: unknown, accents: readonly TalkAccentPhrase[]) {
   const phrases = enginePhrases(value);
   if (phrases.length !== accents.length || phrases.some((phrase, index) => {
@@ -74,7 +80,7 @@ export function applyAccents(value: unknown, accents: readonly TalkAccentPhrase[
     return phrase.moras.length !== edit.moras.length || phrase.moras.some((mora, i) => mora.text !== edit.moras[i]) ||
       phrase.pause_mora?.text !== edit.pause || !!phrase.is_interrogative !== !!edit.isInterrogative;
   })) {
-    throw new Error("読みが変わりました。アクセント句を取得し直してください。");
+    throw new AccentMismatchError();
   }
   if (phrases.every((phrase, i) => phrase.accent === accents[i].accent)) return;
   return phrases.map((phrase, i) => ({ ...phrase, accent: accents[i].accent }));
