@@ -1,7 +1,10 @@
 import { createEngineRequest, invalidResponse, isStyleId, readStyles, readWav, type EngineStyle } from "./engineRequest";
+import { applyAccents, checkedAccents, readAccentPhrases, readMoraData, type TalkAccentPhrase } from "./talkAccent";
 
+export type { TalkAccentPhrase };
 export type TalkStyle = EngineStyle;
-export type TalkEngine = ReturnType<typeof createTalkEngine>;
+type Engine = ReturnType<typeof createTalkEngine>;
+export type TalkEngine = Omit<Engine, "getAccentPhrases"> & Partial<Pick<Engine, "getAccentPhrases">>;
 
 export const talkParameters = [
   { key: "speedScale", label: "話速", min: 0.5, max: 2, initial: 1 },
@@ -25,7 +28,13 @@ function checkedAdjustments(values?: TalkAdjustments) {
   return result;
 }
 
-async function readQuery(response: Response, changes: TalkAdjustments) {
+function lineParams(text: string, styleId: number) {
+  if (!text.trim()) throw new Error("読み上げる文章を入力してください。");
+  if (!isStyleId(styleId)) throw new Error("スタイルを選択してください。");
+  return new URLSearchParams({ speaker: String(styleId), text });
+}
+
+async function readQuery(response: Response) {
   const body = await response.text();
   const query = JSON.parse(body);
   if (!Array.isArray(query?.accent_phrases) || typeof query.outputStereo !== "boolean" ||
@@ -33,8 +42,7 @@ async function readQuery(response: Response, changes: TalkAdjustments) {
         "postPhonemeLength", "outputSamplingRate"].every(key => Number.isFinite(query[key]))) {
     throw invalidResponse();
   }
-  // 未調整ならエンジン独自の項目も含めて、応答をそのまま合成に渡す。
-  return Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
+  return { query, body };
 }
 
 function encodeBase64(bytes: Uint8Array) {
@@ -58,17 +66,27 @@ export function createTalkEngine(request: typeof fetch = fetch) {
         .map(({ style }) => style);
     },
 
-    async synthesize(text: string, styleId: number, signal?: AbortSignal, adjustments?: TalkAdjustments) {
-      if (!text.trim()) throw new Error("読み上げる文章を入力してください。");
-      if (!isStyleId(styleId)) throw new Error("スタイルを選択してください。");
+    async getAccentPhrases(text: string, styleId: number, signal?: AbortSignal) {
+      const params = lineParams(text, styleId);
+      return send(`/accent_phrases?${params}`, { method: "POST", signal }, readAccentPhrases);
+    },
+
+    /** 位置を変更する場合は getAccentPhrases の各句の accent を編集し、全句を渡す。 */
+    async synthesize(text: string, styleId: number, signal?: AbortSignal,
+      adjustments?: TalkAdjustments, accents?: readonly TalkAccentPhrase[]) {
+      const params = lineParams(text, styleId);
       const changes = checkedAdjustments(adjustments);
-      const speaker = String(styleId);
-      const params = new URLSearchParams({ speaker, text });
-      const body = await send(`/audio_query?${params}`, { method: "POST", signal },
-        response => readQuery(response, changes));
-      return send(`/synthesis?speaker=${speaker}`, {
-        method: "POST", signal, headers: { "Content-Type": "application/json" }, body,
-      }, readWav);
+      const edits = accents && checkedAccents(accents);
+      const { query, body } = await send(`/audio_query?${params}`, { method: "POST", signal }, readQuery);
+      const post = { method: "POST", signal, headers: { "Content-Type": "application/json" } };
+      const phrases = edits && applyAccents(query.accent_phrases, edits);
+      if (phrases) {
+        query.accent_phrases = await send(`/mora_data?speaker=${styleId}`,
+          { ...post, body: JSON.stringify(phrases) }, response => readMoraData(response, phrases));
+      }
+      // 未調整ならエンジン独自の項目も含めて、応答をそのまま合成に渡す。
+      const synthesis = phrases || Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
+      return send(`/synthesis?speaker=${styleId}`, { ...post, body: synthesis }, readWav);
     },
 
     async connectWaves(waves: readonly Blob[], signal?: AbortSignal) {
