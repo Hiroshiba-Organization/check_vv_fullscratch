@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { ShortcutRegistry } from "../base/shortcuts";
-import { installProjectShortcuts } from "./projectShortcuts";
+import { installWorkbenchPlugins, type WorkbenchPlugin } from "./plugins";
+import { projectShortcuts } from "./projectShortcuts";
 import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
 import { downloadBlob } from "../editor/downloadBlob";
@@ -9,7 +10,10 @@ import { newLines, newSong } from "../editor/editingData";
 import { createEngineServices, type EngineFactories } from "../service/engineServices";
 import { createProject, readProject } from "./project";
 
-const props = defineProps<{ engineFactories?: EngineFactories }>();
+const props = defineProps<{
+  engineFactories?: EngineFactories;
+  plugins?: readonly WorkbenchPlugin[];
+}>();
 const engines = createEngineServices(props.engineFactories);
 const songEnabled = import.meta.env.VITE_ENABLE_SONG === "true";
 const showSong = ref(false);
@@ -73,7 +77,11 @@ function openFromShortcut() {
 
 const toolbar = ref<HTMLElement>();
 const shortcuts = new ShortcutRegistry();
-const uninstall = installProjectShortcuts(shortcuts, save, openFromShortcut, navigator.platform.startsWith("Mac"));
+const uninstall = installWorkbenchPlugins(
+  shortcuts,
+  { engines, isMac: navigator.platform.startsWith("Mac") },
+  [projectShortcuts(save, openFromShortcut), ...(props.plugins ?? [])],
+);
 
 function onKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;

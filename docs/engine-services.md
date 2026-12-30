@@ -8,17 +8,30 @@
 - エディタはサービスの `TalkEngine` または `SongEngine` に依存します。接続時に取得した話者一覧、再生や停止の制御、選択や編集履歴などの画面状態はエディタが管理します。編集データの読み込み後は、再び「エンジンに接続」を押して話者一覧を取得します。
 - サービスはエンジンへのリクエストと応答の検証を担当します。Vue、エディタ、ワークベンチには依存しません。クライアントの生成時に通信は行いません。
 
-## 内蔵プラグインから使う
+## ショートカットを持つ内蔵プラグインを追加する
 
-ワークベンチで作った `EngineServices` を引数として渡します。トークだけを使う機能では `Pick` で依存先を限定できます。次の例では、登録時にはクライアントを参照せず、利用者がコマンドを実行したときに話者一覧を取得します。
+対象はアプリのソースに同梱する信頼済みの機能だけです。[保存・開く](../src/workbench/projectShortcuts.ts) は各ワークベンチに標準で組み込まれます。
+
+1. `src/workbench/` に [`WorkbenchPlugin`](../src/workbench/plugins.ts) を定義します。各プラグインは起動時に一度、キーと処理の組を配列で返します。準備中に通信やイベント登録は行わず、エンジンはキーを押したときに参照します。修飾キーを切り替える場合は `engines` と一緒に渡される `isMac` を使います。
 
 ```ts
-import type { EngineServices } from "../service/engineServices";
+import type { TalkEngine } from "../service/talkEngine";
+import type { WorkbenchPlugin } from "./plugins";
 
-function createListTalkStylesCommand(engines: Pick<EngineServices, "talk">) {
-  return (signal: AbortSignal) => engines.talk.listStyles(signal);
+export function talkCommand(run: (engine: TalkEngine) => void): WorkbenchPlugin {
+  return ({ engines }) => [["F8", () => run(engines.talk)]];
 }
 ```
+
+2. [`src/main.ts`](../src/main.ts) でプラグインを静的にインポートし、マウント時に `plugins` を渡します。たとえば話者一覧を取得して表示する関数を `showStyles` とすると、次のように組み込みます。
+
+```ts
+createApp(EditorWorkbench, { plugins: [talkCommand(showStyles)] }).mount("#app");
+```
+
+3. [ショートカットのテスト](../src/workbench/ProjectShortcuts.test.ts) と同様に、トークとソングでキーを押し、入力先のワークベンチだけで動くことを確認します。同じワークベンチ内ではプラグインとエディタが同じクライアントを使います。
+
+準備中の例外やキーの重複があると、保存・開くを含む一括登録が失敗します。先に準備したキーも登録されません。登録したキーとキーボードイベントの監視はワークベンチのアンマウント時にまとめて解除します。
 
 ## テストで実装を差し替える
 
