@@ -3,9 +3,11 @@ import { applyAccents, applyMoraEdits, checkedAccents, readAccentPhrases, readMo
 
 export { WavSizeLimitError } from "./engineRequest";
 export type { TalkAccentPhrase };
-export type TalkStyle = EngineStyle;
+export type TalkStyle = EngineStyle & { speakerUuid?: string };
+export type TalkVoiceCatalog = { engineId?: string; styles: TalkStyle[] };
 type Engine = ReturnType<typeof createTalkEngine>;
-export type TalkEngine = Omit<Engine, "getAccentPhrases"> & Partial<Pick<Engine, "getAccentPhrases">>;
+type OptionalMethod = "getAccentPhrases" | "getVoiceCatalog";
+export type TalkEngine = Omit<Engine, OptionalMethod> & Partial<Pick<Engine, OptionalMethod>>;
 
 export const talkParameters = [
   { key: "speedScale", label: "話速", min: 0.5, max: 2, initial: 1 },
@@ -61,13 +63,26 @@ function encodeBase64(bytes: Uint8Array) {
 
 export function createTalkEngine(request: typeof fetch = fetch) {
   const send = createEngineRequest(request);
+  async function listStyles(signal?: AbortSignal): Promise<TalkStyle[]> {
+    const styles = await send("/speakers", { method: "GET", signal }, readStyles);
+    // 旧エンジンは type を省略する。streaming_talk も通常の合成ができる。
+    return styles
+      .filter(({ type }) => type === undefined || type === "talk" || type === "streaming_talk")
+      .map(({ style, speakerUuid }) => ({ ...style, speakerUuid }));
+  }
+
   return {
-    async listStyles(signal?: AbortSignal) {
-      const styles = await send("/speakers", { method: "GET", signal }, readStyles);
-      // 旧エンジンは type を省略する。streaming_talk も通常の合成ができる。
-      return styles
-        .filter(({ type }) => type === undefined || type === "talk" || type === "streaming_talk")
-        .map(({ style }) => style);
+    listStyles,
+
+    async getVoiceCatalog(signal?: AbortSignal): Promise<TalkVoiceCatalog> {
+      const [engineId, styles] = await Promise.all([
+        send("/engine_manifest", { method: "GET", signal }, async response => {
+          const uuid: unknown = (await response.json())?.uuid;
+          return typeof uuid === "string" ? uuid : undefined;
+        }),
+        listStyles(signal),
+      ]);
+      return { engineId, styles };
     },
 
     async getAccentPhrases(text: string, styleId: number, signal?: AbortSignal) {

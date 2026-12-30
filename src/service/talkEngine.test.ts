@@ -115,6 +115,22 @@ test("話者順に、通常合成可能なスタイルだけを返す", async ()
     expect.objectContaining({ redirect: "error", signal, method: "GET" }));
 });
 
+test("声の照合には接続先を固定した GET だけでエンジンとトーク用の話者の識別子を取得する", async () => {
+  const engineId = "074fc39e-678b-4c13-8916-ffca8d505d1d";
+  const speakerUuid = "b1fccca6-87e6-424a-a658-2a2d4f15303e";
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ uuid: engineId }))
+    .mockResolvedValueOnce(Response.json([{
+      name: "甲", speaker_uuid: speakerUuid,
+      styles: [{ id: 0, name: "通常", type: "talk" }, { id: 1, name: "歌唱", type: "sing" }],
+    }]));
+  const signal = new AbortController().signal;
+  expect(await createTalkEngine(request).getVoiceCatalog(signal)).toEqual({
+    engineId, styles: [{ speakerName: "甲", speakerUuid, styleName: "通常", id: 0 }],
+  });
+  const get = { method: "GET", signal, redirect: "error", credentials: "omit" };
+  expect(request.mock.calls).toEqual([[origin + "/engine_manifest", get], [origin + "/speakers", get]]);
+});
+
 test("文章をクエリに正しく符号化し、合成用データをそのまま送って WAV を受け取る", async () => {
   const body = JSON.stringify(query, null, 2);
   const request = vi.fn<typeof fetch>()
