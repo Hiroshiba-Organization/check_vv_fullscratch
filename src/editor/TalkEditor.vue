@@ -107,10 +107,15 @@ async function focusLine(index: number) {
   document.getElementById(`line-${lines.value[index].id}`)?.focus();
 }
 
-function addAfter(index: number) {
+function addAfter(index: number, content: Omit<Line, "id"> = { text: "" }) {
   markEdited();
-  lines.value.splice(index + 1, 0, { id: nextId++, text: "" });
+  lines.value.splice(index + 1, 0, { ...content, id: nextId++ });
   return focusLine(index + 1);
+}
+
+function duplicateAfter(index: number) {
+  const { text, styleId, adjustments } = lines.value[index];
+  return addAfter(index, { text, styleId, adjustments: adjustments && { ...adjustments } });
 }
 
 function remove(index: number) {
@@ -124,12 +129,12 @@ function remove(index: number) {
 }
 
 const shortcuts = new TalkShortcuts();
-onUnmounted(installAddLineShortcut(shortcuts, addAfter));
+onUnmounted(installAddLineShortcut(shortcuts, addAfter, duplicateAfter, navigator.platform.startsWith("Mac")));
 
 function onKeydown(event: KeyboardEvent, index: number) {
   // 変換確定時に isComposing が先に false になる環境もある。
   if (event.isComposing || event.keyCode === 229) return;
-  const action = shortcuts.get(event.key);
+  const action = shortcuts.get(event);
   if (!action) return;
   event.preventDefault();
   if (!event.repeat) action(index);
