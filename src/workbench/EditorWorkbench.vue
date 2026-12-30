@@ -4,8 +4,11 @@ import TalkEditor from "../editor/TalkEditor.vue";
 import SongEditor from "../editor/SongEditor.vue";
 import { downloadBlob } from "../editor/downloadBlob";
 import { newLines, newSong } from "../editor/editingData";
+import { createEngineServices, type EngineFactories } from "../service/engineServices";
 import { createProject, readProject } from "./project";
 
+const props = defineProps<{ engineFactories?: EngineFactories }>();
+const engines = createEngineServices(props.engineFactories);
 const songEnabled = import.meta.env.VITE_ENABLE_SONG === "true";
 const showSong = ref(false);
 const project = ref({ lines: newLines(), song: newSong() });
@@ -76,8 +79,8 @@ async function open(file: File) {
   </div>
   <p v-if="message" role="alert">{{ message }}</p>
   <KeepAlive :key="projectKey">
-    <SongEditor v-if="songEnabled && showSong" v-model="project.song" @compositionstart="markEdited" />
-    <TalkEditor v-else v-model="project.lines" @edited="markEdited" />
+    <SongEditor v-if="songEnabled && showSong" v-model="project.song" :engine="engines.song" @compositionstart="markEdited" />
+    <TalkEditor v-else v-model="project.lines" :engine="engines.talk" @edited="markEdited" />
   </KeepAlive>
 </template>
 
