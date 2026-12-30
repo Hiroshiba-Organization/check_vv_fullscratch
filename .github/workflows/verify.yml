@@ -30,9 +30,24 @@ jobs:
           pnpm build
           node .github/scripts/check-pages.mjs
           node --test .github/scripts/check-talk.mjs
-          # 起動失敗の切り分け用。詳細ログから既知のエラー名だけを表示する。
-          set -o pipefail
-          DEBUG=pw:browser xvfb-run -a node --test .github/scripts/check-electron.mjs 2>&1 |
-            sed -nE 's/.*(SUID sandbox helper binary was found, but is not configured correctly|No usable sandbox|Failed to move to new namespace|Unable to open X display|Missing X server|error while loading shared libraries|Process failed to launch|FATAL:[a-zA-Z0-9_/.-]+[.]cc|SIG[A-Z]+).*/\1/p'
           VITE_ENABLE_SONG=true pnpm exec vite build --outDir dist-song
           node --test .github/scripts/check-workbench.mjs
+  electron:
+    # Ubuntu で SUID ヘルパーに特権を与えずに済むよう、Windows でサンドボックスを有効にして起動する。
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Electron 版の検証
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          npm install --global pnpm@10.34.6
+          pnpm install --frozen-lockfile
+          pnpm build
+          node --test .github/scripts/check-electron.mjs
