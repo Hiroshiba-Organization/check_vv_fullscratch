@@ -8,17 +8,25 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, corsEnabled: true, supportFetchAPI: true },
 }]);
 
-await app.whenReady();
-const dist = join(import.meta.dirname, "../dist");
-protocol.handle("app", request => serveAppFile(request, dist));
+let window: BrowserWindow;
 
-const window = new BrowserWindow({
-  width: 1000,
-  height: 680,
-  autoHideMenuBar: true,
-  webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+// Electron はメインモジュールの読み込み後に ready になるため、トップレベルでは待たない。
+app.whenReady().then(() => {
+  const dist = join(import.meta.dirname, "../dist");
+  protocol.handle("app", request => serveAppFile(request, dist));
+
+  window = new BrowserWindow({
+    width: 1000,
+    height: 680,
+    autoHideMenuBar: true,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", event => event.preventDefault());
+  return window.loadURL(appEntry);
+}).catch(error => {
+  console.error("エディタの起動に失敗しました。", error);
+  app.exit(1);
 });
-window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-window.webContents.on("will-navigate", event => event.preventDefault());
-await window.loadURL(appEntry);
+
 app.on("window-all-closed", () => app.quit());
