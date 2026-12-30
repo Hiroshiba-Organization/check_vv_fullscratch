@@ -4,7 +4,10 @@ import { createProject, readProject } from "./project";
 const lines = [
   { id: 0, text: " 朝 ", styleId: 0, adjustments: { pitchScale: 0, volumeScale: 0 } },
   { id: 1, text: "" },
-  { id: 2, text: "夜", adjustments: { speedScale: 0.5 } },
+  {
+    id: 2, text: "夜",
+    adjustments: { speedScale: 0.5, pauseLengthScale: 2, prePhonemeLength: 0, postPhonemeLength: 1.5 },
+  },
   { id: 3, text: "" },
 ];
 const note = { pitch: "C♯4", start: 15, length: 2, lyric: " ほ " };
@@ -36,6 +39,8 @@ test("不明な版や項目、不正な台本とスタイル・調整値を拒�
       { text: 1 }, { text: "前\n後" }, { styleId: -1 }, { styleId: null }, { styleId: 1.5 },
       { adjustments: null }, { adjustments: { other: 1 } }, { adjustments: { speedScale: 0.49 } },
       { adjustments: { pitchScale: 0.16 } }, { adjustments: { volumeScale: "1" } },
+      { adjustments: { pauseLengthScale: 2.01 } }, { adjustments: { prePhonemeLength: -0.01 } },
+      { adjustments: { postPhonemeLength: 1.51 } },
     ].map(item => ({ ...source, talk: [{ text: "", ...item }] })),
   ]) {
     await expect(readProject(new Blob([JSON.stringify(invalid)]), true)).rejects.toThrow();
