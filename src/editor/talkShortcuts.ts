@@ -1,25 +1,48 @@
 type LineAction = (index: number) => void;
+type KeyBinding = { key: string } & Pick<KeyboardEventInit, "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+type Shortcut = string | KeyBinding;
+
+function shortcutName(shortcut: Shortcut) {
+  const binding: KeyBinding = typeof shortcut === "string" ? { key: shortcut } : shortcut;
+  const { key, ctrlKey, metaKey, shiftKey, altKey } = binding;
+  const modifiers = (ctrlKey ? "Ctrl+" : "") + (metaKey ? "Meta+" : "") +
+    (altKey ? "Alt+" : "") + (shiftKey ? "Shift+" : "");
+  return modifiers + (key.length === 1 ? key.toUpperCase() : key);
+}
 
 export class TalkShortcuts {
   private readonly actions = new Map<string, LineAction>();
 
-  register(key: string, action: LineAction) {
-    if (this.actions.has(key)) throw new Error(`ショートカット「${key}」は登録済みです`);
-    this.actions.set(key, action);
-    let active = true;
+  register(shortcut: Shortcut, action: LineAction) {
+    return this.registerAll([[shortcut, action]]);
+  }
+
+  registerAll(bindings: [Shortcut, LineAction][]) {
+    const pending = new Map<string, LineAction>();
+    for (const [shortcut, action] of bindings) {
+      const name = shortcutName(shortcut);
+      if (this.actions.has(name) || pending.has(name)) throw new Error(`ショートカット「${name}」は登録済みです`);
+      pending.set(name, action);
+    }
+    for (const [name, action] of pending) this.actions.set(name, action);
     return () => {
-      if (!active) return;
-      active = false;
-      this.actions.delete(key);
+      for (const name of pending.keys()) this.actions.delete(name);
+      pending.clear();
     };
   }
 
-  get(key: string) {
-    return this.actions.get(key);
+  get(shortcut: Shortcut) {
+    return this.actions.get(shortcutName(shortcut));
   }
 }
 
 // トーク入力欄に行追加操作を提供する内蔵プラグイン。
-export function installAddLineShortcut(shortcuts: TalkShortcuts, addAfter: LineAction) {
-  return shortcuts.register("Enter", addAfter);
+export function installAddLineShortcut(
+  shortcuts: TalkShortcuts, addAfter: LineAction, duplicateAfter: LineAction, isMac: boolean,
+) {
+  return shortcuts.registerAll([
+    ["Enter", addAfter],
+    [{ key: "Enter", shiftKey: true }, addAfter],
+    [isMac ? { key: "d", metaKey: true } : { key: "d", ctrlKey: true }, duplicateAfter],
+  ]);
 }
