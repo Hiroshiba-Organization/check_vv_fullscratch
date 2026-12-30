@@ -1,7 +1,7 @@
 type KeyBinding = { key: string } & Pick<KeyboardEventInit, "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 type Shortcut = string | KeyBinding;
 
-function shortcutName(shortcut: Shortcut) {
+export function shortcutName(shortcut: Shortcut) {
   const binding: KeyBinding = typeof shortcut === "string" ? { key: shortcut } : shortcut;
   const { key, ctrlKey, metaKey, shiftKey, altKey } = binding;
   const modifiers = (ctrlKey ? "Ctrl+" : "") + (metaKey ? "Meta+" : "") +
@@ -32,5 +32,18 @@ export class ShortcutRegistry<Action = () => void> {
 
   get(shortcut: Shortcut) {
     return this.actions.get(shortcutName(shortcut));
+  }
+
+  // 元の登録に触れず、キーの交換も含めて一括で検査する。
+  withReassignedKeys(changes: [Shortcut, Shortcut][]) {
+    const next = new ShortcutRegistry<Action>();
+    for (const [name, action] of this.actions) next.actions.set(name, action);
+    const bindings = changes.map(([from, to]): [Shortcut, Action] => {
+      const name = shortcutName(from);
+      if (!next.actions.delete(name)) throw new Error(`ショートカット「${name}」は未登録です`);
+      return [to, this.actions.get(name)!];
+    });
+    next.registerAll(bindings);
+    return next;
   }
 }
