@@ -1,0 +1,92 @@
+import { expect, test, vi } from "vitest";
+import { createTalkEngine } from "./talkEngine";
+
+const origin = "http://127.0.0.1:50021";
+const query = {
+  accent_phrases: [], speedScale: 1, pitchScale: 0, intonationScale: 1, volumeScale: 1,
+  prePhonemeLength: 0.1, postPhonemeLength: 0.1, outputSamplingRate: 24000,
+  outputStereo: false, kana: "テスト", pauseLength: null, extension: { value: 2 },
+};
+
+test("話者順に、通常合成可能なスタイルだけを返す", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json([
+    { name: "甲", styles: [
+      { id: 0, name: "通常", type: "talk" },
+      { id: 2, name: "歌唱", type: "sing" },
+      { id: 3, name: "軽快", type: "streaming_talk" },
+    ] },
+    { name: "乙", styles: [{ id: 4, name: "通常" }] },
+  ]));
+  const signal = new AbortController().signal;
+  expect(await createTalkEngine(request).listStyles(signal)).toEqual([
+    { speakerName: "甲", styleName: "通常", id: 0 },
+    { speakerName: "甲", styleName: "軽快", id: 3 },
+    { speakerName: "乙", styleName: "通常", id: 4 },
+  ]);
+  expect(request).toHaveBeenCalledWith(origin + "/speakers",
+    expect.objectContaining({ redirect: "error", signal, method: "GET" }));
+});
+
+test("文章をクエリに正しく符号化し、合成用データをそのまま送って WAV を受け取る", async () => {
+  const wav = new Blob([Uint8Array.from(atob(
+    "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
+  ), c => c.charCodeAt(0))], { type: "audio/wav" });
+  const body = JSON.stringify(query, null, 2);
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(body))
+    .mockResolvedValueOnce(new Response(wav));
+  const signal = new AbortController().signal;
+  const result = await createTalkEngine(request).synthesize(" あ&+?# ", 0, signal);
+  const post = { method: "POST", signal, redirect: "error" };
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenNthCalledWith(1,
+    origin + "/audio_query?speaker=0&text=+%E3%81%82%26%2B%3F%23+", expect.objectContaining(post));
+  expect(request).toHaveBeenNthCalledWith(2, origin + "/synthesis?speaker=0",
+    expect.objectContaining({ ...post, headers: { "Content-Type": "application/json" }, body }));
+  expect(result.type).toBe("audio/wav");
+  expect(await result.arrayBuffer()).toEqual(await wav.arrayBuffer());
+});
+
+test("空白だけの文章や不正なスタイル ID では通信しない", async () => {
+  const request = vi.fn<typeof fetch>();
+  const engine = createTalkEngine(request);
+  await expect(engine.synthesize("　 ", 1)).rejects.toThrow(/文章/);
+  await expect(engine.synthesize("朝", -1)).rejects.toThrow(/スタイル/);
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("クエリの取得中に中断すると合成しない", async () => {
+  const controller = new AbortController();
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => {
+    controller.abort();
+    return Response.json(query);
+  });
+  await expect(createTalkEngine(request).synthesize("中断", 2, controller.signal))
+    .rejects.toMatchObject({ name: "AbortError" });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+test("通信エラーや HTTP エラーの詳細に含まれる文章を表示しない", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new TypeError("非公開の台本"))
+    .mockResolvedValueOnce(Response.json(query))
+    .mockResolvedValueOnce(new Response("非公開の台本", { status: 500, statusText: "Failure" }));
+  const engine = createTalkEngine(request);
+  await expect(engine.synthesize("非公開の台本", 1)).rejects.toThrow(/^音声エンジンに接続できません。エンジンの起動と接続設定を確認してください。$/);
+  await expect(engine.synthesize("非公開の台本", 1)).rejects.toThrow(/^音声エンジンでエラーが発生しました（HTTP 500）。$/);
+});
+
+test("壊れた話者一覧とクエリは拒否し、不正な WAV は返さない", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json([{ name: "話者", styles: [{ name: "通常", id: "1" }] }]))
+    .mockResolvedValueOnce(new Response("不正な JSON"))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json(query))
+    .mockResolvedValueOnce(new Response(new Blob(["壊れた音声".repeat(10)], { type: "audio/wav" })));
+  const engine = createTalkEngine(request);
+  await expect(engine.listStyles()).rejects.toThrow(/応答/);
+  await expect(engine.synthesize("朝", 1)).rejects.toThrow(/応答/);
+  await expect(engine.synthesize("昼", 1)).rejects.toThrow(/応答/);
+  await expect(engine.synthesize("夜", 1)).rejects.toThrow(/応答/);
+  expect(request).toHaveBeenCalledTimes(5);
+});
