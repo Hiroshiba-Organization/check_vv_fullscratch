@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { nextTick, onUnmounted, ref } from "vue";
 import { Label } from "reka-ui";
+import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
 
 let nextId = 1;
 const lines = ref([{ id: 0, text: "" }]);
@@ -24,11 +25,16 @@ function remove(index: number) {
   return focusLine(Math.min(index, lines.value.length - 1));
 }
 
-function onEnter(event: KeyboardEvent, index: number) {
+const shortcuts = new TalkShortcuts();
+onUnmounted(installAddLineShortcut(shortcuts, addAfter));
+
+function onKeydown(event: KeyboardEvent, index: number) {
   // 変換確定時に isComposing が先に false になる環境もある。
   if (event.isComposing || event.keyCode === 229) return;
+  const action = shortcuts.get(event.key);
+  if (!action) return;
   event.preventDefault();
-  if (!event.repeat) addAfter(index);
+  if (!event.repeat) action(index);
 }
 </script>
 
@@ -46,7 +52,7 @@ function onEnter(event: KeyboardEvent, index: number) {
           :id="`line-${line.id}`"
           v-model="line.text"
           placeholder="文章を入力"
-          @keydown.enter="onEnter($event, index)"
+          @keydown="onKeydown($event, index)"
         >
         <button :aria-label="`${index + 1}行目の後に追加`" title="この行の後に追加" @click="addAfter(index)">＋</button>
         <button :aria-label="`${index + 1}行目を削除`" title="この行を削除" @click="remove(index)">−</button>
