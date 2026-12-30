@@ -32,3 +32,22 @@ jobs:
           node --test .github/scripts/check-talk.mjs
           VITE_ENABLE_SONG=true pnpm exec vite build --outDir dist-song
           node --test .github/scripts/check-workbench.mjs
+  electron:
+    # Ubuntu で SUID ヘルパーに特権を与えずに済むよう、Windows でサンドボックスを有効にして起動する。
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Electron 版の検証
+        if: hashFiles('package.json') != ''
+        shell: bash
+        run: |
+          npm install --global pnpm@10.34.6
+          pnpm install --frozen-lockfile
+          pnpm build
+          node --test .github/scripts/check-electron.mjs
