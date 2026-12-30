@@ -150,7 +150,11 @@ pnpm start
 
 ## 変更時の確認
 
-[開発日誌（2026 年 12 月 31 日）](docs/diary/2026-12-31-talk-song.md) にトークとソングを Chrome で確認した範囲を記録しています。
+2026 年 12 月 31 日の開発日誌に、変更の理由と GitHub で確認した範囲を記録しています。
+
+- [トークとソングの動作確認](docs/diary/2026-12-31-talk-song.md)
+- [編集の再開と Electron の起動](docs/diary/2026-12-31-files-electron.md)
+- [アクセントの自動設定と画面ごとの編集履歴](docs/diary/2026-12-31-accent-history.md)
 
 ```sh
 pnpm lint
