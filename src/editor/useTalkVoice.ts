@@ -5,6 +5,8 @@ import { playWav } from "./playWav";
 
 type SpokenLine = { text: string; styleId?: number; adjustments?: TalkAdjustments };
 
+const maxExportBytes = 32 * 1024 * 1024;
+
 export function useTalkVoice(engine: TalkEngine) {
   const styles = ref<TalkStyle[]>([]);
   const message = ref("");
@@ -97,5 +99,53 @@ export function useTalkVoice(engine: TalkEngine) {
     }
   }
 
-  return { styles, active, message, connect, speak, playFrom, stop };
+  async function exportAll(lines: readonly SpokenLine[]) {
+    const defaultStyle = styles.value[0]?.id;
+    if (active.value || defaultStyle === undefined || !lines.some(line => line.text.trim())) return;
+    const signal = begin("書き出し中…");
+    function fail(reason: string) {
+      if (signal.aborted) return;
+      stop();
+      message.value = reason;
+    }
+
+    const waves: Blob[] = [];
+    let total = 0;
+    for (const [index, line] of lines.entries()) {
+      if (!line.text.trim()) continue;
+      message.value = `${index + 1}行目を合成中…（全${lines.length}行）`;
+      let wave: Blob;
+      try {
+        wave = await engine.synthesize(line.text, line.styleId ?? defaultStyle, signal, line.adjustments);
+      } catch {
+        return fail(`${index + 1}行目の音声を合成できませんでした。`);
+      }
+      if (signal.aborted) return;
+      total += wave.size;
+      if (total > maxExportBytes) {
+        return fail(`${index + 1}行目で音声の合計が 32 MiB を超えました。台本を分けてください。`);
+      }
+      waves.push(wave);
+    }
+
+    let result = waves[0];
+    if (waves.length > 1) {
+      message.value = "音声を結合中…";
+      try {
+        result = await engine.connectWaves(waves, signal);
+      } catch {
+        return fail("音声を結合できませんでした。エンジンの状態を確認してください。");
+      }
+      if (signal.aborted) return;
+      if (result.size > maxExportBytes) return fail("結合後の音声が 32 MiB を超えました。台本を分けてください。");
+    }
+    try {
+      downloadBlob(result, "台本.wav");
+      stop();
+    } catch {
+      fail("台本の音声を書き出せませんでした。");
+    }
+  }
+
+  return { styles, active, message, connect, speak, playFrom, exportAll, stop };
 }

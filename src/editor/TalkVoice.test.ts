@@ -335,3 +335,112 @@ test.each(["停止", "編集", "行切替", "画面切替", "台本置換"])("�
   expect(engine.synthesize).toHaveBeenCalledOnce();
   editor.unmount();
 });
+
+const exportAll = "全行を WAV に書き出す";
+
+test("全行の書き出しは選択位置によらず、空白行を飛ばして行ごとの設定で合成し、結合結果だけを保存する", async () => {
+  const { editor, click, engine, target, createURL, revokeURL, download, play } =
+    await setupSequence(["朝", "　 ", "夜"]);
+  await target.setValue("1");
+  await editor.get("#pitchScale").setValue("0.1");
+  await target.setValue("3");
+  await editor.get('select[aria-label="話者とスタイル"]').setValue("2");
+  await editor.get("#speedScale").setValue("1.5");
+  const first = new Blob(["朝"]);
+  const last = new Blob(["夜"]);
+  const joined = new Blob(["朝夜"]);
+  engine.synthesize.mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  engine.connectWaves.mockResolvedValueOnce(joined);
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  await click(exportAll);
+  expect(engine.synthesize).toHaveBeenCalledTimes(2);
+  expect(engine.synthesize).toHaveBeenNthCalledWith(1, "朝", 0, expect.any(AbortSignal), { pitchScale: 0.1 });
+  expect(engine.synthesize).toHaveBeenNthCalledWith(2, "夜", 2, expect.any(AbortSignal), { speedScale: 1.5 });
+  expect(engine.connectWaves).toHaveBeenCalledOnce();
+  const [parts] = engine.connectWaves.mock.calls[0];
+  expect(parts).toHaveLength(2);
+  expect(parts[0]).toBe(first);
+  expect(parts[1]).toBe(last);
+  expect(createURL).toHaveBeenCalledOnce();
+  expect(createURL.mock.calls[0][0]).toBe(joined);
+  expect(download).toHaveBeenCalledOnce();
+  expect(download).toHaveBeenCalledWith("台本.wav");
+  expect(play).not.toHaveBeenCalled();
+  expect(target.element.value).toBe("3");
+  vi.runAllTimers();
+  expect(revokeURL).toHaveBeenCalledOnce();
+  editor.unmount();
+});
+
+test("空白だけなら開始せず、有効な一行だけなら結合せずに保存する", async () => {
+  const { editor, click, engine, createURL, download, wav } = await setupSequence(["", " "]);
+  await click(exportAll);
+  expect(engine.synthesize).not.toHaveBeenCalled();
+  await editor.get("ol input").setValue("一行だけ");
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  await click(exportAll);
+  expect(engine.synthesize).toHaveBeenCalledOnce();
+  expect(engine.connectWaves).not.toHaveBeenCalled();
+  expect(createURL.mock.calls[0][0]).toBe(wav);
+  expect(download).toHaveBeenCalledOnce();
+  vi.runAllTimers();
+  editor.unmount();
+});
+
+test.each(["合成失敗", "上限超過", "結合失敗"])("全行の書き出しで %s なら途中の音声を保存しない", async reason => {
+  const { editor, click, engine, download, wav } = await setupSequence(["朝", "昼", "夜"]);
+  if (reason === "合成失敗") {
+    engine.synthesize.mockResolvedValueOnce(wav).mockRejectedValueOnce(new Error());
+  } else if (reason === "上限超過") {
+    const large = new Blob();
+    Object.defineProperty(large, "size", { value: 17 * 1024 * 1024 });
+    engine.synthesize.mockResolvedValue(large);
+  } else {
+    engine.connectWaves.mockRejectedValueOnce(new Error());
+  }
+  await click(exportAll);
+  expect(engine.synthesize).toHaveBeenCalledTimes(reason === "結合失敗" ? 3 : 2);
+  expect(engine.connectWaves).toHaveBeenCalledTimes(reason === "結合失敗" ? 1 : 0);
+  const status = editor.get('[role="status"]').text();
+  expect(status).toContain(reason === "結合失敗" ? "結合" : "2行目");
+  if (reason === "上限超過") expect(status).toContain("32 MiB");
+  expect(download).not.toHaveBeenCalled();
+  editor.unmount();
+});
+
+test("結合後の WAV が上限を超えた場合も保存しない", async () => {
+  const { editor, click, engine, download } = await setupSequence(["朝", "夜"]);
+  const joined = new Blob();
+  Object.defineProperty(joined, "size", { value: 32 * 1024 * 1024 + 1 });
+  engine.connectWaves.mockResolvedValueOnce(joined);
+  await click(exportAll);
+  expect(editor.get('[role="status"]').text()).toMatch(/結合後.*32 MiB/);
+  expect(download).not.toHaveBeenCalled();
+  editor.unmount();
+});
+
+test.each(["編集中", "行切替", "画面切替", "結合中に停止"])("全行の書き出しの中断後に応答しても保存しない（%s）", async action => {
+  const { editor, click, engine, visible, target, download, wav } = await setupSequence(["朝", "夜"]);
+  let finish!: (audio: Blob) => void;
+  const delayed = new Promise<Blob>(resolve => { finish = resolve; });
+  const joining = action === "結合中に停止";
+  if (joining) engine.connectWaves.mockReturnValueOnce(delayed);
+  else engine.synthesize.mockReturnValueOnce(delayed);
+  await click(exportAll);
+  expect(editor.get('[role="status"]').text()).toContain(joining ? "結合中" : "1行目");
+  const signal = joining ? engine.connectWaves.mock.calls[0][1] : engine.synthesize.mock.calls[0][2];
+  switch (action) {
+    case "編集中": await editor.get("ol input").setValue("午前"); break;
+    case "行切替": await target.setValue("1"); break;
+    case "画面切替": visible.value = false; await nextTick(); break;
+    case "結合中に停止": await click("停止"); break;
+  }
+  expect(signal?.aborted).toBe(true);
+  finish(wav);
+  await flushPromises();
+  expect(engine.synthesize).toHaveBeenCalledTimes(joining ? 2 : 1);
+  expect(engine.connectWaves).toHaveBeenCalledTimes(joining ? 1 : 0);
+  expect(download).not.toHaveBeenCalled();
+  editor.unmount();
+});
