@@ -15,25 +15,16 @@ watch([() => props.line.text, () => props.line.styleId], () => { preview.value =
 const phrases = computed(() => props.line.accents ?? preview.value);
 const group = useId();
 
-function update(next: EditedAccent[]) {
-  if (next.some(phrase => phrase.accent !== phrase.initialAccent)) {
-    emit("change", next);
-  } else {
-    preview.value = next;
-    if (props.line.accents) emit("change", undefined);
-  }
-}
-
 function load() {
-  emit("load", result => update(result.map(phrase => ({ ...phrase, initialAccent: phrase.accent }))));
+  emit("load", result => {
+    preview.value = result.map(phrase => ({ ...phrase, initialAccent: phrase.accent }));
+    if (props.line.accents) emit("change", undefined);
+  });
 }
 
 function choose(index: number, accent: number) {
-  update(phrases.value.map((phrase, i) => i === index ? { ...phrase, accent } : phrase));
-}
-
-function reset() {
-  update(phrases.value.map(phrase => ({ ...phrase, accent: phrase.initialAccent })));
+  // 保存した初期位置と、現在のエンジンが選ぶ位置は異なることがある。
+  emit("change", phrases.value.map((phrase, i) => i === index ? { ...phrase, accent } : phrase));
 }
 </script>
 
@@ -43,7 +34,7 @@ function reset() {
       {{ line.accents ? "再取得して初期化" : "アクセント句を取得" }}
     </button>
     <template v-if="phrases.length">
-      <button :disabled="!line.accents" @click="reset">アクセントを初期化</button>
+      <button :disabled="!line.accents" @click="emit('change', undefined)">アクセントを初期化</button>
       <div class="phrases">
         <fieldset v-for="(phrase, index) in phrases" :key="index">
           <legend>{{ index + 1 }}句目</legend>

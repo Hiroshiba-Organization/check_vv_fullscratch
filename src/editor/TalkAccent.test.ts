@@ -71,6 +71,28 @@ test("接続後の操作で読みを表示する。位置を変えたときだ�
   editor.unmount();
 });
 
+test.each(["モーラ選択", "句の初期化"])("%s で保存時の初期位置を選んでも、現在の自動設定に戻さない", async action => {
+  const saved = { moras: ["ア", "メ"], accent: 2, initialAccent: 1 };
+  const { editor, lines, engine, click, moras, accents } = setup([{ id: 0, text: "雨", accents: [saved] }]);
+  engine.getAccentPhrases.mockResolvedValue([{ moras: ["ア", "メ"], accent: 2 }]);
+  await click("エンジンに接続");
+  if (action === "モーラ選択") await moras()[0].setValue();
+  else await click("1句目を初期化");
+  const chosen = [{ ...saved, accent: 1 }];
+  expect(accents()).toEqual(["1"]);
+  expect(lines[0].accents).toEqual(chosen);
+  await click("WAV 書き出し");
+  expect(engine.synthesize).toHaveBeenLastCalledWith("雨", 0, expect.any(AbortSignal), undefined, chosen);
+
+  await click("アクセントを初期化");
+  expect(lines[0].accents).toBeUndefined();
+  expect(moras()).toHaveLength(0);
+  expect(engine.getAccentPhrases).not.toHaveBeenCalled();
+  await click("アクセント句を取得");
+  expect(accents()).toEqual(["2"]);
+  editor.unmount();
+});
+
 test("複製後も独立して編集でき、文章変更時に指定を外して取り消しで戻せる", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   const { editor, lines, click, moras, accents } = setup();

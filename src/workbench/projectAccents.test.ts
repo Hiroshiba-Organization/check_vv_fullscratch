@@ -17,6 +17,15 @@ test("編集した位置と初期値・休止・疑問形を復元し、指定�
   expect(restored.lines).toEqual([{ id: 0, text: "雪" }]);
 });
 
+test("保存時の初期位置を選び直した行も明示指定として再保存する", async () => {
+  const file = createProject([{ id: 0, text: "雨", accents: [phrase] }], newSong());
+  const { lines, song } = await readProject(file, false);
+  const selected = { ...phrase, accent: phrase.initialAccent };
+  lines[0].accents = [selected];
+  const restored = await readProject(createProject(lines, song), false);
+  expect(restored.lines[0].accents).toEqual([selected]);
+});
+
 test("句・モーラ・位置が不正な行は読み込まない", async () => {
   for (const accents of [
     null, {}, [], [null],
