@@ -7,7 +7,7 @@ Enter または「＋」でその行の次に空欄を追加し、「−」で�
 
 ## 動作確認
 
-Node.js 24 と pnpm 10.34.6 を用意してください。
+Node.js 24 系（jsdom の要件により 24.15.0 以上）と pnpm 10.34.6 を用意してください。
 
 ```sh
 pnpm install --frozen-lockfile
