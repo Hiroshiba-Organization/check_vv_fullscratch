@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Label } from "reka-ui";
 import { talkParameters, type TalkAdjustments } from "../service/talkEngine";
+import TalkParameterValue from "./TalkParameterValue.vue";
 
 const props = defineProps<{ lineNumber: number; values?: TalkAdjustments }>();
 const emit = defineEmits<{ adjust: [values?: TalkAdjustments, key?: keyof TalkAdjustments] }>();
@@ -9,23 +10,41 @@ function change(key: keyof TalkAdjustments, event: Event) {
   const slider = event.currentTarget as HTMLInputElement;
   emit("adjust", { ...props.values, [key]: slider.valueAsNumber }, key);
 }
+
+function apply(key: keyof TalkAdjustments, value?: number) {
+  const next = { ...props.values };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  emit("adjust", Object.keys(next).length ? next : undefined);
+}
+
+function display(value?: number) {
+  if (value === undefined) return "自動";
+  const fixed = value.toFixed(2);
+  return Number(fixed) === value ? fixed : String(value);
+}
 </script>
 
 <template>
   <fieldset>
     <legend>{{ lineNumber }}行目の調整</legend>
-    <div v-for="{ key, label, min, max, initial } in talkParameters" :key="key">
-      <Label :for="key">{{ label }}</Label>
-      <output :for="key">{{ values?.[key]?.toFixed(2) ?? "自動" }}</output>
+    <div v-for="parameter in talkParameters" :key="parameter.key">
+      <Label :for="parameter.key">{{ parameter.label }}</Label>
+      <TalkParameterValue
+        :parameter="parameter"
+        :value="values?.[parameter.key]"
+        :display="display(values?.[parameter.key])"
+        @apply="apply(parameter.key, $event)"
+      />
       <input
-        :id="key"
+        :id="parameter.key"
         type="range"
-        :min="min"
-        :max="max"
+        :min="parameter.min"
+        :max="parameter.max"
         step="0.01"
-        :value="values?.[key] ?? initial"
-        :aria-valuetext="values?.[key]?.toFixed(2) ?? '自動'"
-        @input="change(key, $event)"
+        :value="values?.[parameter.key] ?? parameter.initial"
+        :aria-valuetext="display(values?.[parameter.key])"
+        @input="change(parameter.key, $event)"
       >
     </div>
     <button :disabled="!values" @click="emit('adjust')">調整を初期化</button>
@@ -45,11 +64,11 @@ fieldset {
 
 div {
   display: grid;
+  align-items: center;
   grid-template-columns: 1fr auto;
 }
 
 label { text-align: left; }
-output { font-variant-numeric: tabular-nums; }
 
 input {
   grid-column: 1 / -1;
