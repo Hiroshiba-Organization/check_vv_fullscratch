@@ -3,14 +3,15 @@ import { computed, nextTick, onUnmounted, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
 import { createTalkText, exceedsImportLimit, readTalkText } from "./talkText";
-import { createTalkEngine, type TalkEngine } from "../service/talkEngine";
+import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
+import TalkParameterPanel from "./TalkParameterPanel.vue";
 import { useTalkVoice } from "./useTalkVoice";
 
 const props = defineProps<{ engine?: TalkEngine }>();
 const { styles, active, message, connect, speak, stop } = useTalkVoice(props.engine ?? createTalkEngine());
 
-type Line = { id: number; text: string; styleId?: number };
+type Line = { id: number; text: string; styleId?: number; adjustments?: TalkAdjustments };
 let nextId = 1;
 const lines = ref<Line[]>([{ id: 0, text: "" }]);
 const selected = ref(0);
@@ -40,7 +41,12 @@ const canSpeak = computed(() => !active.value && !!selectedLine.value.text.trim(
 function synthesize(download: boolean) {
   if (styleId.value === undefined) return;
   const filename = download ? `${selected.value + 1}行目.wav` : undefined;
-  return speak(selectedLine.value.text, styleId.value, filename);
+  return speak(selectedLine.value.text, styleId.value, filename, selectedLine.value.adjustments);
+}
+
+function adjust(values?: TalkAdjustments) {
+  markEdited();
+  selectedLine.value.adjustments = values;
 }
 
 const reading = ref(false);
@@ -81,7 +87,9 @@ async function loadText(file: File) {
       fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
       return;
     }
-    const hasContent = lines.value.length > 1 || lines.value[0].text !== "" || lines.value[0].styleId !== undefined;
+    const first = lines.value[0];
+    const hasContent = lines.value.length > 1 || first.text !== "" ||
+      first.styleId !== undefined || first.adjustments !== undefined;
     if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
     markEdited();
     lines.value = texts.map(text => ({ id: nextId++, text }));
@@ -162,20 +170,28 @@ function onKeydown(event: KeyboardEvent, index: number) {
     </section>
     <p>Enter で次の行を追加できます。入力内容は自動保存されません。</p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
-    <ol @input="markEdited" @compositionstart="markEdited">
-      <li v-for="(line, index) in lines" :key="line.id" :aria-current="styles.length && index === selected ? true : undefined">
-        <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
-        <input
-          :id="`line-${line.id}`"
-          v-model="line.text"
-          placeholder="文章を入力"
-          @focus="selectLine(index)"
-          @keydown="onKeydown($event, index)"
-        >
-        <button :aria-label="`${index + 1}行目の後に追加`" title="この行の後に追加" @click="addAfter(index)">＋</button>
-        <button :aria-label="`${index + 1}行目を削除`" title="この行を削除" @click="remove(index)">−</button>
-      </li>
-    </ol>
+    <div :class="{ connected: styles.length }">
+      <TalkParameterPanel
+        v-if="styles.length"
+        :line-number="targetNumber"
+        :values="selectedLine.adjustments"
+        @adjust="adjust"
+      />
+      <ol @input="markEdited" @compositionstart="markEdited">
+        <li v-for="(line, index) in lines" :key="line.id" :aria-current="styles.length && index === selected ? true : undefined">
+          <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
+          <input
+            :id="`line-${line.id}`"
+            v-model="line.text"
+            placeholder="文章を入力"
+            @focus="selectLine(index)"
+            @keydown="onKeydown($event, index)"
+          >
+          <button :aria-label="`${index + 1}行目の後に追加`" title="この行の後に追加" @click="addAfter(index)">＋</button>
+          <button :aria-label="`${index + 1}行目を削除`" title="この行を削除" @click="remove(index)">−</button>
+        </li>
+      </ol>
+    </div>
   </main>
 </template>
 
@@ -219,5 +235,17 @@ li[aria-current] { border-left-color: #58b740; }
   width: auto;
   padding: 0 10px;
   font-size: 14px;
+}
+
+@media (min-width: 46rem) {
+  .connected {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    align-items: start;
+  }
+
+  .connected ol {
+    grid-area: 1 / 1;
+  }
 }
 </style>

@@ -3,7 +3,29 @@ import { createEngineRequest, invalidResponse, isStyleId, readStyles, readWav, t
 export type TalkStyle = EngineStyle;
 export type TalkEngine = ReturnType<typeof createTalkEngine>;
 
-async function readQuery(response: Response) {
+export const talkParameters = [
+  { key: "speedScale", label: "話速", min: 0.5, max: 2, initial: 1 },
+  { key: "pitchScale", label: "音高", min: -0.15, max: 0.15, initial: 0 },
+  { key: "intonationScale", label: "抑揚", min: 0, max: 2, initial: 1 },
+  { key: "volumeScale", label: "音量", min: 0, max: 2, initial: 1 },
+] as const;
+
+export type TalkAdjustments = Partial<Record<typeof talkParameters[number]["key"], number>>;
+
+function checkedAdjustments(values?: TalkAdjustments) {
+  const result: TalkAdjustments = {};
+  for (const { key, label, min, max } of talkParameters) {
+    const value = values?.[key];
+    if (value === undefined) continue;
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new Error(label + "の値が調整範囲外です。");
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
+async function readQuery(response: Response, changes: TalkAdjustments) {
   const body = await response.text();
   const query = JSON.parse(body);
   if (!Array.isArray(query?.accent_phrases) || typeof query.outputStereo !== "boolean" ||
@@ -11,8 +33,8 @@ async function readQuery(response: Response) {
         "postPhonemeLength", "outputSamplingRate"].every(key => Number.isFinite(query[key]))) {
     throw invalidResponse();
   }
-  // エンジン独自の項目も含めて、取得した JSON をそのまま合成に渡す。
-  return body;
+  // 未調整ならエンジン独自の項目も含めて、応答をそのまま合成に渡す。
+  return Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
 }
 
 export function createTalkEngine(request: typeof fetch = fetch) {
@@ -26,12 +48,14 @@ export function createTalkEngine(request: typeof fetch = fetch) {
         .map(({ style }) => style);
     },
 
-    async synthesize(text: string, styleId: number, signal?: AbortSignal) {
+    async synthesize(text: string, styleId: number, signal?: AbortSignal, adjustments?: TalkAdjustments) {
       if (!text.trim()) throw new Error("読み上げる文章を入力してください。");
       if (!isStyleId(styleId)) throw new Error("スタイルを選択してください。");
+      const changes = checkedAdjustments(adjustments);
       const speaker = String(styleId);
       const params = new URLSearchParams({ speaker, text });
-      const body = await send(`/audio_query?${params}`, { method: "POST", signal }, readQuery);
+      const body = await send(`/audio_query?${params}`, { method: "POST", signal },
+        response => readQuery(response, changes));
       return send(`/synthesis?speaker=${speaker}`, {
         method: "POST", signal, headers: { "Content-Type": "application/json" }, body,
       }, readWav);

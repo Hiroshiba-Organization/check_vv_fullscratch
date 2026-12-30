@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onDeactivated, ref, shallowRef } from "vue";
-import type { TalkEngine, TalkStyle } from "../service/talkEngine";
+import type { TalkAdjustments, TalkEngine, TalkStyle } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
 
 export function useTalkVoice(engine: TalkEngine) {
@@ -41,7 +41,7 @@ export function useTalkVoice(engine: TalkEngine) {
     }
   }
 
-  async function speak(text: string, styleId: number, filename?: string) {
+  async function speak(text: string, styleId: number, filename?: string, adjustments?: TalkAdjustments) {
     if (!text.trim()) return;
     const signal = begin("合成中…");
     function fail(reason: string) {
@@ -52,7 +52,7 @@ export function useTalkVoice(engine: TalkEngine) {
 
     let wav: Blob;
     try {
-      wav = await engine.synthesize(text, styleId, signal);
+      wav = await engine.synthesize(text, styleId, signal, adjustments);
     } catch {
       fail("音声を合成できません。エンジンの状態を確認してください。");
       return;
