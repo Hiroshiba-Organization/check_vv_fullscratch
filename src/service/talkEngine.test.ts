@@ -8,6 +8,10 @@ const query = {
   outputStereo: false, kana: "テスト", pauseLength: null, extension: { value: 2 },
 };
 
+const wav = new Blob([Uint8Array.from(atob(
+  "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
+), c => c.charCodeAt(0))], { type: "audio/wav" });
+
 test("話者順に、通常合成可能なスタイルだけを返す", async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json([
     { name: "甲", styles: [
@@ -28,9 +32,6 @@ test("話者順に、通常合成可能なスタイルだけを返す", async ()
 });
 
 test("文章をクエリに正しく符号化し、合成用データをそのまま送って WAV を受け取る", async () => {
-  const wav = new Blob([Uint8Array.from(atob(
-    "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
-  ), c => c.charCodeAt(0))], { type: "audio/wav" });
   const body = JSON.stringify(query, null, 2);
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(body))
@@ -89,4 +90,27 @@ test("壊れた話者一覧とクエリは拒否し、不正な WAV は返さな
   await expect(engine.synthesize("昼", 1)).rejects.toThrow(/応答/);
   await expect(engine.synthesize("夜", 1)).rejects.toThrow(/応答/);
   expect(request).toHaveBeenCalledTimes(5);
+});
+
+test("調整した項目だけを合成に反映し、他の値や拡張データを維持する", async () => {
+  const original = { ...query, pitchScale: 0.03, intonationScale: 1.2 };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(original))
+    .mockResolvedValueOnce(new Response(wav));
+  const engine = createTalkEngine(request);
+  await engine.synthesize("こんにちは", 1, undefined, { speedScale: 0.5, volumeScale: 0 });
+  const body = request.mock.calls[1][1]?.body;
+  expect(JSON.parse(String(body))).toEqual({ ...original, speedScale: 0.5, volumeScale: 0 });
+});
+
+test("調整範囲外の値や非数値を含む場合は送信しない", async () => {
+  const request = vi.fn<typeof fetch>();
+  const engine = createTalkEngine(request);
+  for (const settings of [
+    { speedScale: 0.49 }, { speedScale: 2.01 }, { pitchScale: -0.16 }, { pitchScale: 0.16 },
+    { intonationScale: 2.01 }, { volumeScale: -0.01 }, { volumeScale: NaN },
+  ]) {
+    await expect(engine.synthesize("確認", 2, undefined, settings)).rejects.toThrow(/範囲/);
+  }
+  expect(request).not.toHaveBeenCalled();
 });
