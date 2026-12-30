@@ -151,10 +151,57 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
   assert.deepEqual(await readFile(await download.path()), songWav);
 });
 
-async function openProject(page, button, file) {
+test("Chrome で保存と開くにキーを割り当て、再読み込み後も両画面で使ってから既定に戻す", async t => {
+  const { page, button, enginePaths } = await openWorkbench(t);
+  const settings = button("ショートカット設定");
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("combobox", { name: "編集データを保存" });
+  const open = dialog.getByRole("combobox", { name: "編集データを開く" });
+  const first = page.getByRole("textbox", { name: /^1\s*行目$/ });
+  const saved = [];
+  page.on("download", file => saved.push(file.suggestedFilename()));
+
+  await first.fill("朝");
+  await settings.click();
+  await save.press("F2");
+  await open.press("F2");
+  await button("適用").click();
+  assert.match(await dialog.getByRole("alert").innerText(), /登録済み/);
+  await button("キャンセル").press("Control+z");
+  await button("キャンセル").click();
+  assert.equal(await first.inputValue(), "朝");
+  await settings.click();
+  assert.equal(await save.inputValue(), "Ctrl+S");
+  assert.equal(await open.inputValue(), "Ctrl+O");
+  await save.press("F2");
+  await open.press("F9");
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+  const [file] = await Promise.all([page.waitForEvent("download"), first.press("F2")]);
+  await page.reload();
+  await button("ソング").click();
+  await openProject(page, button, await file.path(), "F9");
+  await button("トーク").click();
+  assert.equal(await first.inputValue(), "朝");
+
+  await button("ソング").click();
+  await Promise.all([page.waitForEvent("download"), page.keyboard.press("F2")]);
+  await settings.click();
+  await save.press("F2");
+  await button("既定に戻す").click();
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.keyboard.press("F2");
+  await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  await openProject(page, button, await file.path(), "Control+o");
+  assert.deepEqual(saved, Array(3).fill("編集データ.json"));
+  assert.deepEqual(enginePaths, []);
+});
+
+async function openProject(page, button, file, key) {
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    button("編集データを開く").click(),
+    key ? page.keyboard.press(key) : button("編集データを開く").click(),
   ]);
   const [confirmation] = await Promise.all([
     page.waitForEvent("dialog").then(async dialog => {
