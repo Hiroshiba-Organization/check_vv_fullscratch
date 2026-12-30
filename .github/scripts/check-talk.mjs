@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { openEditor, respondToTalk, silentWav } from "./editor-fixture.mjs";
@@ -218,18 +219,18 @@ test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの�
   assert.deepEqual(await readFile(await download.path()), joined);
 });
 
-test("Chrome で開き直したアクセント位置を再計算し、初期化後だけ自動の位置で合成する", async t => {
+async function openAccentEditor(t) {
   const wav = silentWav(0.1);
   const phrase = (accent, pitch) => ({ accent, moras: [
     { text: "ア", vowel: "a", vowel_length: 0.1, pitch },
     { text: "メ", consonant: "m", consonant_length: 0.06, vowel: "e", vowel_length: 0.1, pitch: 5 },
   ] });
-  let automatic = 1;
+  const engine = { automatic: 1 };
   const recalculated = [];
-  const synthesized = [];
+  const queries = [];
   const page = await openEditor(t, (route, { pathname, searchParams }) => {
     const speaker = searchParams.get("speaker");
-    const original = phrase(automatic, 4);
+    const original = phrase(engine.automatic, 4);
     if (pathname === "/accent_phrases") return route.fulfill({ json: [original] });
     if (pathname === "/audio_query") return route.fulfill({ json: {
       accent_phrases: [original], speedScale: 1, pitchScale: 0, intonationScale: 1, volumeScale: 1,
@@ -240,7 +241,7 @@ test("Chrome で開き直したアクセント位置を再計算し、初期化�
       recalculated.push([speaker, phrases]);
       return route.fulfill({ json: [phrase(phrases[0].accent, 6)] });
     }
-    if (pathname === "/synthesis") synthesized.push([speaker, route.request().postDataJSON().accent_phrases]);
+    if (pathname === "/synthesis") queries.push([speaker, route.request().postDataJSON()]);
     return respondToTalk(route, pathname, wav);
   });
   const button = name => page.getByRole("button", { name, exact: true });
@@ -250,7 +251,11 @@ test("Chrome で開き直したアクセント位置を再計算し、初期化�
     const [download] = await Promise.all([page.waitForEvent("download"), button("WAV 書き出し").click()]);
     assert.deepEqual(await readFile(await download.path()), wav);
   }
+  return { page, engine, button, first, second, writeWav, phrase, recalculated, queries };
+}
 
+test("Chrome で開き直したアクセント位置を再計算し、初期化後だけ自動の位置で合成する", async t => {
+  const { page, engine, button, first, second, writeWav, phrase, recalculated, queries } = await openAccentEditor(t);
   const rows = await enterLines(page, ["雨"]);
   await button("エンジンに接続").click();
   await page.getByRole("combobox", { name: "話者とスタイル" }).selectOption("7");
@@ -267,12 +272,55 @@ test("Chrome で開き直したアクセント位置を再計算し、初期化�
   await writeWav();
 
   // 保存時の初期位置を選び直しても、現在のエンジンの自動設定とは区別する。
-  automatic = 2;
+  engine.automatic = 2;
   await second.press("ArrowLeft");
   assert.ok(await first.isChecked());
   await writeWav();
   await button("アクセントを初期化").click();
   await writeWav();
   assert.deepEqual(recalculated, [["7", [phrase(2, 4)]], ["7", [phrase(1, 4)]]]);
+  const synthesized = queries.map(([speaker, query]) => [speaker, query.accent_phrases]);
   assert.deepEqual(synthesized, [["7", [phrase(2, 6)]], ["7", [phrase(1, 6)]], ["7", [phrase(2, 4)]]]);
+});
+
+test("Chrome で .vvproj の調整値とモーラの指定を復元し、アクセントの自動と固定を切り替える", async t => {
+  const { page, engine, button, first, writeWav, phrase, recalculated, queries } = await openAccentEditor(t);
+  const importButton = button(".vvproj から文章と調整値を取り込み");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), importButton.click()]);
+  const talk = {
+    audioKeys: ["line"],
+    audioItems: { line: { text: "雨", query: { speedScale: 1.35, prePhonemeLength: 0 } } },
+  };
+  await chooser.setFiles({
+    name: "雨.vvproj", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ talk })),
+  });
+  await importButton.waitFor();
+  assert.equal(await page.getByRole("textbox", { name: /^1\s*行目$/ }).inputValue(), "雨");
+  await button("エンジンに接続").click();
+  await button("アクセント句を取得").click();
+  await button("1句目の高さ・長さ").click();
+  await page.getByRole("slider", { name: "1句目 2モーラ目 メ 高さ（ピッチ）" }).press("End");
+  await page.getByRole("slider", { name: "1句目 1モーラ目 ア 母音（秒）" }).press("Home");
+  const [file] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+  engine.automatic = 2;
+  await page.reload();
+  await button("編集データを開く").waitFor();
+  await openSaved(page, await file.path(), true);
+  await button("エンジンに接続").click();
+  assert.ok(await page.getByRole("radio", { name: /自動.*1モーラ目/ }).isChecked());
+  await writeWav();
+  await first.check();
+  await writeWav();
+  assert.deepEqual(recalculated, [["0", [phrase(1, 4)]]]);
+  // 最初の高さだけは自動。位置を固定した後はエンジンの再計算値を使う。
+  assert.equal(queries.length, 2);
+  for (const [index, expected] of [phrase(2, 4), phrase(1, 6)].entries()) {
+    expected.moras[0].vowel_length = 0;
+    expected.moras[1].pitch = 6.5;
+    const [speaker, query] = queries[index];
+    assert.equal(speaker, "0");
+    assert.equal(query.speedScale, 1.35);
+    assert.equal(query.prePhonemeLength, 0);
+    assert.deepEqual(query.accent_phrases, [expected]);
+  }
 });
