@@ -1,5 +1,5 @@
 import { createApp } from "vue";
-import TalkEditor from "./editor/TalkEditor.vue";
+import EditorWorkbench from "./workbench/EditorWorkbench.vue";
 import "./style.css";
 
-createApp(TalkEditor).mount("#app");
+createApp(EditorWorkbench).mount("#app");
