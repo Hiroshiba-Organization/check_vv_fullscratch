@@ -1,6 +1,7 @@
 import { createEngineRequest, invalidResponse, isStyleId, readStyles, readWav, type EngineStyle } from "./engineRequest";
 import { applyAccents, checkedAccents, readAccentPhrases, readMoraData, type TalkAccentPhrase } from "./talkAccent";
 
+export { WavSizeLimitError } from "./engineRequest";
 export type { TalkAccentPhrase };
 export type TalkStyle = EngineStyle;
 type Engine = ReturnType<typeof createTalkEngine>;
@@ -73,7 +74,7 @@ export function createTalkEngine(request: typeof fetch = fetch) {
 
     /** 位置を変更する場合は getAccentPhrases の各句の accent を編集し、全句を渡す。 */
     async synthesize(text: string, styleId: number, signal?: AbortSignal,
-      adjustments?: TalkAdjustments, accents?: readonly TalkAccentPhrase[]) {
+      adjustments?: TalkAdjustments, accents?: readonly TalkAccentPhrase[], maxWavBytes?: number) {
       const params = lineParams(text, styleId);
       const changes = checkedAdjustments(adjustments);
       const edits = accents && checkedAccents(accents);
@@ -86,10 +87,11 @@ export function createTalkEngine(request: typeof fetch = fetch) {
       }
       // 未調整ならエンジン独自の項目も含めて、応答をそのまま合成に渡す。
       const synthesis = phrases || Object.keys(changes).length ? JSON.stringify({ ...query, ...changes }) : body;
-      return send(`/synthesis?speaker=${styleId}`, { ...post, body: synthesis }, readWav);
+      return send(`/synthesis?speaker=${styleId}`, { ...post, body: synthesis },
+        response => readWav(response, maxWavBytes, signal));
     },
 
-    async connectWaves(waves: readonly Blob[], signal?: AbortSignal) {
+    async connectWaves(waves: readonly Blob[], signal?: AbortSignal, maxWavBytes?: number) {
       const encoded: string[] = [];
       for (const wave of waves) {
         signal?.throwIfAborted();
@@ -99,7 +101,7 @@ export function createTalkEngine(request: typeof fetch = fetch) {
       }
       return send("/connect_waves", {
         method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(encoded),
-      }, readWav);
+      }, response => readWav(response, maxWavBytes, signal));
     },
   };
 }

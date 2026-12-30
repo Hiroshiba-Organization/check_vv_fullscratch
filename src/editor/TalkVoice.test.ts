@@ -2,7 +2,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { h, KeepAlive, nextTick, ref } from "vue";
 import { afterEach, expect, test, vi } from "vitest";
-import type { TalkEngine } from "../service/talkEngine";
+import { WavSizeLimitError, type TalkEngine } from "../service/talkEngine";
 import TalkEditor from "./TalkEditor.vue";
 
 afterEach(() => {
@@ -337,6 +337,7 @@ test.each(["停止", "編集", "行切替", "画面切替", "台本置換"])("�
 });
 
 const exportAll = "全行を WAV に書き出す";
+const maxExportBytes = 32 * 1024 * 1024;
 
 test("全行の書き出しは選択位置によらず、空白行を飛ばして行ごとの設定で合成し、結合結果だけを保存する", async () => {
   const { editor, click, engine, target, createURL, revokeURL, download, play } =
@@ -355,10 +356,13 @@ test("全行の書き出しは選択位置によらず、空白行を飛ばし�
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   await click(exportAll);
   expect(engine.synthesize).toHaveBeenCalledTimes(2);
-  expect(engine.synthesize).toHaveBeenNthCalledWith(1, "朝", 0, expect.any(AbortSignal), { pitchScale: 0.1 });
-  expect(engine.synthesize).toHaveBeenNthCalledWith(2, "夜", 2, expect.any(AbortSignal), { speedScale: 1.5 });
+  expect(engine.synthesize).toHaveBeenNthCalledWith(1, "朝", 0, expect.any(AbortSignal),
+    { pitchScale: 0.1 }, undefined, maxExportBytes);
+  expect(engine.synthesize).toHaveBeenNthCalledWith(2, "夜", 2, expect.any(AbortSignal),
+    { speedScale: 1.5 }, undefined, maxExportBytes - first.size);
   expect(engine.connectWaves).toHaveBeenCalledOnce();
-  const [parts] = engine.connectWaves.mock.calls[0];
+  const [parts, , limit] = engine.connectWaves.mock.calls[0];
+  expect(limit).toBe(maxExportBytes);
   expect(parts).toHaveLength(2);
   expect(parts[0]).toBe(first);
   expect(parts[1]).toBe(last);
@@ -416,6 +420,34 @@ test("結合後の WAV が上限を超えた場合も保存しない", async () 
   engine.connectWaves.mockResolvedValueOnce(joined);
   await click(exportAll);
   expect(editor.get('[role="status"]').text()).toMatch(/結合後.*32 MiB/);
+  expect(download).not.toHaveBeenCalled();
+  editor.unmount();
+});
+
+test("全行の合計と結合結果がどちらも 32 MiB ちょうどなら保存する", async () => {
+  const { editor, click, engine, download, wav } = await setupSequence(["朝", "夜"]);
+  const last = Object.defineProperty(new Blob(), "size", { value: maxExportBytes - wav.size });
+  const joined = Object.defineProperty(new Blob(), "size", { value: maxExportBytes });
+  engine.synthesize.mockResolvedValueOnce(wav).mockResolvedValueOnce(last);
+  engine.connectWaves.mockResolvedValueOnce(joined);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  await click(exportAll);
+  expect(download).toHaveBeenCalledWith("台本.wav");
+  vi.runAllTimers();
+  editor.unmount();
+});
+
+test.each(["合成", "結合"])("%s 中に受信量の上限を超えたら台本の分割を案内して保存しない", async stage => {
+  const { editor, click, engine, download, wav } = await setupSequence(["朝", "昼", "夜"]);
+  const error = new WavSizeLimitError();
+  if (stage === "合成") engine.synthesize.mockResolvedValueOnce(wav).mockRejectedValueOnce(error);
+  else engine.connectWaves.mockRejectedValueOnce(error);
+  await click(exportAll);
+  expect(editor.get('[role="status"]').text()).toBe(stage === "合成"
+    ? "2行目で音声の合計が 32 MiB を超えました。台本を分けてください。"
+    : "結合後の音声が 32 MiB を超えました。台本を分けてください。");
+  expect(engine.synthesize).toHaveBeenCalledTimes(stage === "合成" ? 2 : 3);
+  expect(engine.connectWaves).toHaveBeenCalledTimes(stage === "合成" ? 0 : 1);
   expect(download).not.toHaveBeenCalled();
   editor.unmount();
 });
