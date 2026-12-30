@@ -45,7 +45,7 @@ function setup() {
     render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
   }, { attachTo: document.body });
   async function click(name: string) {
-    const button = editor.findAll("section button, header button").find(b => b.text() === name);
+    const button = editor.findAll("section button, header button, .measures button").find(b => b.text() === name);
     if (!button) throw new Error(name);
     await button.trigger("click");
     await flushPromises();
@@ -102,6 +102,23 @@ test("移動できないときは再生を続け、移動できたら停止し�
   await click("再生");
   expect(engine.synthesize).toHaveBeenCalledTimes(2);
   expect(engine.synthesize.mock.calls[1][0]).toEqual([{ pitch: "C♯4", start: 3, length: 2, lyric: "あ" }]);
+  editor.unmount();
+});
+
+test("表示中の小節に音符がなくても、曲の先頭から数えた位置と長さで合成する", async () => {
+  const { editor, click, engine } = setup();
+  await click("エンジンに接続");
+  await click("小節を追加");
+  await editor.get('button[aria-label^="C4・32マス目・"]').trigger("click");
+  await editor.get(".properties input").setValue("あ");
+  await click("小節を追加");
+  await click("前の小節");
+  await editor.get('button[aria-label^="C4・32マス目・"]').trigger("click");
+  await editor.get(".properties select").setValue("3");
+  await click("前の小節");
+  expect(editor.find("td button.note").exists()).toBe(false);
+  await click("再生");
+  expect(engine.synthesize.mock.calls[0][0]).toEqual([{ pitch: "C4", start: 32, length: 3, lyric: "あ" }]);
   editor.unmount();
 });
 

@@ -5,7 +5,7 @@ import { createSongEngine, type SongEngine, type SongNote } from "../service/son
 import { useSongVoice } from "./useSongVoice";
 import { useEditHistory } from "./useEditHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
-import { newSong, pitches, steps, type SongData } from "./editingData";
+import { maxMeasures, newSong, pitches, stepsPerMeasure, type SongData } from "./editingData";
 
 const song = defineModel<SongData>({ default: () => reactive(newSong()) });
 const { notes, tempo: songTempo } = toRefs(song.value);
@@ -13,8 +13,21 @@ const selected = ref<SongNote>();
 const message = ref("");
 const roll = ref<HTMLTableElement>();
 const cursor = ref({ row: pitches.length - 1, step: 1 });
+const measures = computed(() => song.value.measures ?? 1);
+const totalSteps = computed(() => measures.value * stepsPerMeasure);
+const currentMeasure = computed(() => Math.ceil(cursor.value.step / stepsPerMeasure));
+const firstStep = computed(() => measureStart(currentMeasure.value));
+const visibleSteps = computed(() => Array.from({ length: stepsPerMeasure }, (_, i) => firstStep.value + i));
 const lyricInput = ref<HTMLInputElement>();
 const tempoInput = ref<HTMLInputElement>();
+
+function measureStart(measure: number) {
+  return (measure - 1) * stepsPerMeasure + 1;
+}
+
+function isVisible(note: SongNote) {
+  return note.start < firstStep.value + stepsPerMeasure && note.start + note.length > firstStep.value;
+}
 
 type LyricSelection = Parameters<HTMLInputElement["setSelectionRange"]>;
 let beforeInput: LyricSelection | undefined;
@@ -34,8 +47,8 @@ const {
   styles, teacherId: teacher, voiceId: voice, missingTeacher, missingVoice, active, status, guidance, connect, sing, stop,
 } = useSongVoice(props.engine ?? createSongEngine(), song);
 
-function copySong({ notes, tempo, teacherId, voiceId }: SongData) {
-  return { notes: notes.map(note => ({ ...note })), tempo, teacherId, voiceId };
+function copySong({ notes, tempo, teacherId, voiceId, measures }: SongData) {
+  return { notes: notes.map(note => ({ ...note })), tempo, teacherId, voiceId, measures };
 }
 
 function snapshot(range?: LyricSelection) {
@@ -110,13 +123,19 @@ const noteLength = computed({
   get: () => selected.value?.length,
   set(value: number) {
     const note = selected.value;
-    if (note && note.length !== value) edit(() => { note.length = value; });
+    if (!note || note.length === value) return;
+    edit(() => {
+      note.length = value;
+      if (!isVisible(note)) {
+        cursor.value = { row: pitches.indexOf(note.pitch), step: note.start };
+      }
+    });
   },
 });
 
-// マス番号は表示と同じ 1 始まり。1 列につき発音できるのは 1 音だけ。
+// 小節をまたぐ音符も分割せず、曲の先頭から 1 始まりで数える。
 const timeline = computed(() => {
-  const slots = Array<SongNote | undefined>(steps + 1);
+  const slots = Array<SongNote | undefined>(totalSteps.value + 1);
   for (const note of notes.value) slots.fill(note, note.start, note.start + note.length);
   return slots;
 });
@@ -130,7 +149,7 @@ const maxLength = computed(() => {
   const note = selected.value;
   if (!note) return 0;
   let end = note.start + note.length;
-  while (end <= steps && !timeline.value[end]) end++;
+  while (end <= totalSteps.value && !timeline.value[end]) end++;
   return end - note.start;
 });
 
@@ -179,7 +198,7 @@ function moveNote(move: typeof moves[number]) {
     message.value = "音高の範囲（C4〜C5）を超えるため移動できません。";
     return;
   }
-  if (start < 1 || end > steps + 1) {
+  if (start < 1 || end > totalSteps.value + 1) {
     message.value = "ピアノロールの範囲を超えるため移動できません。";
     return;
   }
@@ -200,6 +219,29 @@ async function focusCursor() {
   roll.value?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
 }
 
+function moveCursor(row: number, step: number) {
+  if (row < 0 || row >= pitches.length || step < 1 || step > totalSteps.value) return;
+  const previous = currentMeasure.value;
+  cursor.value = { row, step };
+  if (currentMeasure.value !== previous) {
+    if (selected.value && !isVisible(selected.value)) selected.value = undefined;
+    message.value = "";
+  }
+  focusCursor();
+}
+
+function showMeasure(measure: number) {
+  moveCursor(cursor.value.row, measureStart(measure));
+}
+
+function addMeasure() {
+  if (measures.value >= maxMeasures) return;
+  edit(() => {
+    song.value.measures = measures.value + 1;
+    showMeasure(measures.value);
+  });
+}
+
 function onKeydown(event: KeyboardEvent, row: number, step: number) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
   switch (event.key) {
@@ -215,9 +257,14 @@ function onKeydown(event: KeyboardEvent, row: number, step: number) {
     default: return;
   }
   event.preventDefault();
-  if (row < 0 || row >= pitches.length || step < 1 || step > steps) return;
-  cursor.value = { row, step };
-  focusCursor();
+  moveCursor(row, step);
+}
+
+function cellText(pitch: string, step: number) {
+  const note = noteAt(pitch, step);
+  if (!note) return "";
+  if (note.start === step) return note.lyric || "♪";
+  return step === firstStep.value ? `↪ ${note.lyric || "♪"}` : "";
 }
 
 function cellLabel(pitch: string, step: number) {
@@ -273,18 +320,25 @@ function cellLabel(pitch: string, step: number) {
       <span aria-live="polite">{{ status || guidance }}</span>
     </section>
     <p>クリックまたは矢印キーと Enter で音符を追加・選択します。Delete で削除できます。入力内容は自動保存されません。</p>
+    <div class="measures" role="group" aria-label="小節">
+      <button :disabled="currentMeasure === 1" @click="showMeasure(currentMeasure - 1)">前の小節</button>
+      <span aria-live="polite">{{ currentMeasure }} / {{ measures }} 小節（{{ cursor.step }} マス目）</span>
+      <button :disabled="currentMeasure === measures" @click="showMeasure(currentMeasure + 1)">次の小節</button>
+      <button :disabled="measures >= maxMeasures" @click="addMeasure">小節を追加</button>
+      <span v-if="measures === maxMeasures">上限は {{ maxMeasures }} 小節です。</span>
+    </div>
     <div class="roll">
       <table ref="roll" aria-label="ピアノロール">
         <thead>
           <tr>
             <th scope="col">音高</th>
-            <th v-for="step in steps" :key="step" scope="col">{{ step }}</th>
+            <th v-for="step in visibleSteps" :key="step" scope="col">{{ step }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(pitch, row) in pitches" :key="pitch" :class="{ black: pitch.includes('♯') }">
             <th scope="row">{{ pitch }}</th>
-            <td v-for="step in steps" :key="step">
+            <td v-for="step in visibleSteps" :key="step">
               <button
                 :aria-label="cellLabel(pitch, step)"
                 :tabindex="cursor.row === row && cursor.step === step ? 0 : -1"
@@ -292,9 +346,7 @@ function cellLabel(pitch: string, step: number) {
                 @focus="cursor = { row, step }"
                 @keydown="onKeydown($event, row, step)"
                 @click="activate(row, step)"
-              >
-                <template v-if="noteAt(pitch, step)?.start === step">{{ timeline[step]?.lyric || '♪' }}</template>
-              </button>
+              >{{ cellText(pitch, step) }}</button>
             </td>
           </tr>
         </tbody>
@@ -384,7 +436,7 @@ td button.note { background: #ace595; }
 td button.selected { color: white; background: #247338; }
 td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
 
-.voice, .properties {
+.voice, .properties, .measures {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -392,10 +444,10 @@ td button:focus-visible { outline: 3px solid #005cb9; outline-offset: -3px; }
   margin: 18px;
 }
 
-.voice { gap: 8px; font-size: 14px; }
+.voice, .measures { gap: 8px; font-size: 14px; }
 .voice select { max-width: 100%; }
 .voice input { flex: none; width: 5em; }
-.history button:disabled, .voice button:disabled { opacity: 0.55; cursor: default; }
+button:disabled { opacity: 0.55; cursor: default; }
 
 .moves { display: flex; align-items: center; gap: 4px; }
 
@@ -408,5 +460,5 @@ input, select {
 }
 
 input { width: 9em; }
-.history button, .voice button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
+.history button, .voice button, .measures button, .remove { width: auto; padding: 0 12px; font-size: 15px; }
 </style>

@@ -29,11 +29,12 @@ test("歌い方と歌声に使えるスタイルを分け、エンジンのフ�
   }
 });
 
+const wav = new Blob([Uint8Array.from(atob(
+  "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
+), c => c.charCodeAt(0))], { type: "audio/wav" });
+
 test("楽譜を時間順に並べ、休符と各音符の長さを累積時刻から決めて歌声を合成する", async () => {
   const body = JSON.stringify(query, null, 2);
-  const wav = new Blob([Uint8Array.from(atob(
-    "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA=="
-  ), c => c.charCodeAt(0))], { type: "audio/wav" });
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(body))
     .mockResolvedValueOnce(new Response(wav));
@@ -60,6 +61,20 @@ test("楽譜を時間順に並べ、休符と各音符の長さを累積時刻�
   expect(request).toHaveBeenNthCalledWith(2, origin + "/frame_synthesis?speaker=3",
     expect.objectContaining({ ...post, body }));
   expect(await result.arrayBuffer()).toEqual(await wav.arrayBuffer());
+});
+
+test("冒頭の空小節を休符に含め、2 小節目から 3 小節目に続く単音を分割せず送る", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(query))
+    .mockResolvedValueOnce(new Response(wav));
+  await createSongEngine(request).synthesize([{ ...note, start: 32, length: 3 }], options);
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
+    notes: [
+      { key: null, frame_length: 404, lyric: "" },
+      { key: 61, frame_length: 37, lyric: "あ" },
+      { key: null, frame_length: 16, lyric: "" },
+    ],
+  });
 });
 
 test("無効な入力や音符の重複は通信前にエラーにする", async () => {
