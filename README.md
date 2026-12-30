@@ -30,3 +30,21 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+## edge ブラウザー版の手動配信
+
+PR とマージグループでは、Verify がビルド後に `dist/index.html` の JavaScript と CSS の相対パス、ファイルの存在とサイズを確認します。
+この検査では公開しません。ビルド済みなら `node .github/scripts/check-pages.mjs` で再確認できます。
+
+### 初回設定
+
+1. リポジトリの **Settings → Pages → Build and deployment → Source** で **GitHub Actions** を選びます。
+2. **Settings → Environments → github-pages** の配信元を `main` ブランチだけに制限します。環境がない場合は同名で作成します。
+
+### 配信と確認
+
+1. **Actions → edge ブラウザー版を GitHub Pages に配信 → Run workflow** から `main` を選んで実行します。
+2. `deploy` が成功したら、実行結果の URL からトーク画面を開きます。`smoke` ジョブでも Chrome で「トーク」の見出しを確認します。
+
+配信対象は手動実行時の `main` から生成した `dist/` だけです。Electron 用の `dist-electron/` は含みません。
+`smoke` が失敗した場合も配信は完了しています。公開 URL とログを確認してください。
