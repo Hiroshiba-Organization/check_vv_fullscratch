@@ -38,3 +38,4 @@
 	- Githubにはmege queueが設定されている
 	- 開発・メンテはAIが主体的に行い、基本的に`afg`で進行する
 	- Codexは`CODEX_HOME="$HOME/.codex-check_vv_fullscratch/"`として実行されている
+	- 人のみが変更できるとしたファイル・Githubリポジトリ自体の設定以外の変更はAIが行って良く、それができずに人を待つのは禁止されている
