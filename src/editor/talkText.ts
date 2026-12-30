@@ -25,11 +25,3 @@ export async function readTalkText(file: Blob) {
   if (lines.length > maxLines) throw new Error("1000 行以下の台本を選択してください。");
   return lines;
 }
-
-export function downloadTalkText(file: Blob) {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = "台本.txt";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}

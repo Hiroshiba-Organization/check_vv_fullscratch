@@ -1,11 +1,47 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref } from "vue";
 import { Label } from "reka-ui";
 import { installAddLineShortcut, TalkShortcuts } from "./talkShortcuts";
-import { createTalkText, downloadTalkText, exceedsImportLimit, readTalkText } from "./talkText";
+import { createTalkText, exceedsImportLimit, readTalkText } from "./talkText";
+import { createTalkEngine, type TalkEngine } from "../service/talkEngine";
+import { downloadBlob } from "./downloadBlob";
+import { useTalkVoice } from "./useTalkVoice";
 
+const props = defineProps<{ engine?: TalkEngine }>();
+const { styles, active, message, connect, speak, stop } = useTalkVoice(props.engine ?? createTalkEngine());
+
+type Line = { id: number; text: string; styleId?: number };
 let nextId = 1;
-const lines = ref([{ id: 0, text: "" }]);
+const lines = ref<Line[]>([{ id: 0, text: "" }]);
+const selected = ref(0);
+const selectedLine = computed(() => lines.value[selected.value]);
+const styleId = computed({
+  get: () => selectedLine.value.styleId ?? styles.value[0]?.id,
+  set(id: number) {
+    markEdited();
+    selectedLine.value.styleId = id;
+  },
+});
+
+function selectLine(index: number) {
+  if (selected.value !== index) {
+    stop();
+    selected.value = index;
+  }
+}
+
+const targetNumber = computed({
+  get: () => selected.value + 1,
+  set: (lineNumber: number) => selectLine(lineNumber - 1),
+});
+
+const canSpeak = computed(() => !active.value && !!selectedLine.value.text.trim());
+
+function synthesize(download: boolean) {
+  if (styleId.value === undefined) return;
+  const filename = download ? `${selected.value + 1}行目.wav` : undefined;
+  return speak(selectedLine.value.text, styleId.value, filename);
+}
 
 const reading = ref(false);
 const fileMessage = ref("");
@@ -13,6 +49,7 @@ let editRevision = 0;
 
 function markEdited() {
   editRevision++;
+  stop();
 }
 
 function saveText() {
@@ -20,7 +57,7 @@ function saveText() {
   fileMessage.value = exceedsImportLimit(file, lines.value.length)
     ? "書き出した台本は読み込み上限（1 MiB・1000 行）を超えています。"
     : "";
-  downloadTalkText(file);
+  downloadBlob(file, "台本.txt");
 }
 
 function chooseText() {
@@ -44,8 +81,9 @@ async function loadText(file: File) {
       fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
       return;
     }
-    const hasContent = lines.value.length > 1 || lines.value[0].text !== "";
+    const hasContent = lines.value.length > 1 || lines.value[0].text !== "" || lines.value[0].styleId !== undefined;
     if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
+    markEdited();
     lines.value = texts.map(text => ({ id: nextId++, text }));
     await focusLine(0);
   } catch (error) {
@@ -56,6 +94,7 @@ async function loadText(file: File) {
 }
 
 async function focusLine(index: number) {
+  selectLine(index);
   await nextTick();
   document.getElementById(`line-${lines.value[index].id}`)?.focus();
 }
@@ -69,7 +108,7 @@ function addAfter(index: number) {
 function remove(index: number) {
   markEdited();
   if (lines.value.length === 1) {
-    lines.value[0].text = "";
+    lines.value[0] = { id: nextId++, text: "" };
   } else {
     lines.value.splice(index, 1);
   }
@@ -101,15 +140,36 @@ function onKeydown(event: KeyboardEvent, index: number) {
         <button @click="saveText">テキスト書き出し</button>
       </div>
     </header>
+    <section class="voice" aria-label="トークの音声">
+      <button v-if="!styles.length" :disabled="!!active" @click="connect">エンジンに接続</button>
+      <template v-else>
+        <Label for="talk-target">対象行</Label>
+        <select id="talk-target" v-model="targetNumber">
+          <option v-for="(line, index) in lines" :key="line.id" :value="index + 1">
+            {{ index + 1 }}行目
+          </option>
+        </select>
+        <select v-model="styleId" aria-label="話者とスタイル">
+          <option v-for="style in styles" :key="style.id" :value="style.id">
+            {{ style.speakerName }}（{{ style.styleName }}）
+          </option>
+        </select>
+        <button :disabled="!canSpeak" @click="synthesize(false)">再生</button>
+        <button :disabled="!canSpeak" @click="synthesize(true)">WAV 書き出し</button>
+      </template>
+      <button v-if="active" @click="stop">停止</button>
+      <span role="status">{{ message }}</span>
+    </section>
     <p>Enter で次の行を追加できます。入力内容は自動保存されません。</p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
     <ol @input="markEdited" @compositionstart="markEdited">
-      <li v-for="(line, index) in lines" :key="line.id">
+      <li v-for="(line, index) in lines" :key="line.id" :aria-current="styles.length && index === selected ? true : undefined">
         <Label :for="`line-${line.id}`">{{ index + 1 }}<span>行目</span></Label>
         <input
           :id="`line-${line.id}`"
           v-model="line.text"
           placeholder="文章を入力"
+          @focus="selectLine(index)"
           @keydown="onKeydown($event, index)"
         >
         <button :aria-label="`${index + 1}行目の後に追加`" title="この行の後に追加" @click="addAfter(index)">＋</button>
@@ -132,7 +192,30 @@ header {
   margin: 6px 0 6px auto;
 }
 
-.text-files button {
+.voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 12px 18px;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.voice select {
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  padding: 6px;
+}
+
+.voice button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+li[aria-current] { border-left-color: #58b740; }
+
+.text-files button, .voice button {
   width: auto;
   padding: 0 10px;
   font-size: 14px;
