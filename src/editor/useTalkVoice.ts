@@ -1,9 +1,10 @@
 import { onBeforeUnmount, onDeactivated, ref, shallowRef } from "vue";
-import { WavSizeLimitError, type TalkAdjustments, type TalkEngine, type TalkStyle } from "../service/talkEngine";
+import { WavSizeLimitError, type TalkAccentPhrase, type TalkEngine, type TalkStyle } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
+import type { TalkLine } from "./editingData";
 import { playWav } from "./playWav";
 
-type SpokenLine = { text: string; styleId?: number; adjustments?: TalkAdjustments };
+type SpokenLine = Omit<TalkLine, "id">;
 
 const maxExportBytes = 32 * 1024 * 1024;
 
@@ -44,6 +45,25 @@ export function useTalkVoice(engine: TalkEngine) {
       stop();
       message.value = "エンジンに接続できません。起動と接続設定を確認してください。";
     }
+  }
+
+  async function getAccents(line: SpokenLine, receive: (phrases: TalkAccentPhrase[]) => void) {
+    const styleId = line.styleId ?? styles.value[0]?.id;
+    if (!engine.getAccentPhrases || !line.text.trim() || styleId === undefined) return;
+    const signal = begin("アクセント句を取得中…");
+    let phrases: TalkAccentPhrase[];
+    try {
+      phrases = await engine.getAccentPhrases(line.text, styleId, signal);
+    } catch {
+      if (signal.aborted) return;
+      stop();
+      message.value = "アクセント句を取得できません。エンジンの状態を確認して、もう一度お試しください。";
+      return;
+    }
+    if (signal.aborted) return;
+    stop();
+    if (phrases.length) receive(phrases);
+    else message.value = "読み取れるアクセント句がありません。文章を確認してください。";
   }
 
   function playFrom(lines: readonly SpokenLine[], index: number) {
@@ -151,5 +171,6 @@ export function useTalkVoice(engine: TalkEngine) {
     }
   }
 
-  return { styles, active, message, connect, speak, playFrom, exportAll, stop };
+  return { styles, active, message, connect, getAccents: engine.getAccentPhrases && getAccents,
+    speak, playFrom, exportAll, stop };
 }

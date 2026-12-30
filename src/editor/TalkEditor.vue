@@ -5,6 +5,7 @@ import { installAddLineShortcut, installHistoryShortcuts, TalkShortcuts } from "
 import { createTalkText, exceedsImportLimit, readTalkText, type TalkFileFormat } from "./talkText";
 import { createTalkEngine, type TalkAdjustments, type TalkEngine } from "../service/talkEngine";
 import { downloadBlob } from "./downloadBlob";
+import TalkAccentPanel from "./TalkAccentPanel.vue";
 import TalkParameterPanel from "./TalkParameterPanel.vue";
 import TalkTextInput from "./TalkTextInput.vue";
 import { useEditHistory } from "./useEditHistory";
@@ -13,7 +14,7 @@ import { newLines, type TalkLine } from "./editingData";
 
 const props = defineProps<{ engine?: TalkEngine }>();
 const emit = defineEmits<{ edited: [] }>();
-const { styles, active, message, connect, speak, playFrom, exportAll, stop } =
+const { styles, active, message, connect, getAccents, speak, playFrom, exportAll, stop } =
   useTalkVoice(props.engine ?? createTalkEngine());
 
 const lines = defineModel<TalkLine[]>({ default: () => reactive(newLines()) });
@@ -192,7 +193,7 @@ function changeText(index: number, text: string) {
   beforeInput = undefined;
   const line = lines.value[index];
   if (line.text === text) return;
-  replaceLine(index, { ...line, text }, `${line.id}:text`, prior, position(index));
+  replaceLine(index, { ...line, text, accents: undefined }, `${line.id}:text`, prior, position(index));
 }
 
 function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
@@ -204,8 +205,11 @@ function addAfter(index: number, content: Omit<TalkLine, "id"> = { text: "" }) {
 }
 
 function duplicateAfter(index: number) {
-  const { text, styleId, adjustments } = lines.value[index];
-  return addAfter(index, { text, styleId, adjustments: adjustments && { ...adjustments } });
+  const { text, styleId, adjustments, accents } = lines.value[index];
+  return addAfter(index, {
+    text, styleId, adjustments: adjustments && { ...adjustments },
+    accents: accents?.map(phrase => ({ ...phrase, moras: [...phrase.moras] })),
+  });
 }
 
 function remove(index: number) {
@@ -317,6 +321,15 @@ function onBeforeInput(event: InputEvent, index: number) {
       <button v-if="active" @click="stop">停止</button>
       <span role="status">{{ message }}</span>
     </section>
+    <TalkAccentPanel
+      v-if="styles.length && getAccents"
+      :key="selectedLine.id"
+      :line="selectedLine"
+      :line-number="targetNumber"
+      :can-load="canSpeak"
+      @load="getAccents?.(selectedLine, $event)"
+      @change="replaceLine(selected, { ...selectedLine, accents: $event })"
+    />
     <p>
       Enter で次の行を追加できます。入力内容は自動保存されません。
       <span id="project-scope">.vvproj から話者・調声・ソングは取り込みません。</span>
