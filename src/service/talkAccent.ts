@@ -30,7 +30,7 @@ function validAccent(accent: number, count: number) {
 }
 
 function validMora(mora: Mora) {
-  return typeof mora?.text === "string" && mora.text.length > 0 &&
+  return typeof mora?.text === "string" && mora.text.length > 0 && !/[\r\n]/.test(mora.text) &&
     typeof mora.vowel === "string" && Number.isFinite(mora.pitch) &&
     Number.isFinite(mora.vowel_length) && mora.vowel_length >= 0 &&
     (mora.consonant == null || typeof mora.consonant === "string") &&
@@ -50,7 +50,7 @@ function enginePhrases(value: unknown): EnginePhrase[] {
 }
 
 export async function readAccentPhrases(response: Response): Promise<TalkAccentPhrase[]> {
-  return enginePhrases(await response.json()).map(phrase => ({
+  const phrases = enginePhrases(await response.json()).map(phrase => ({
     moras: phrase.moras.map(mora => mora.text),
     moraData: phrase.moras.map(mora => ({
       vowel: mora.vowel,
@@ -64,6 +64,9 @@ export async function readAccentPhrases(response: Response): Promise<TalkAccentP
     initialPauseLength: phrase.pause_mora?.vowel_length,
     isInterrogative: phrase.is_interrogative,
   }));
+  // 再取得で元の指定を解除する前に、全句が保存・合成に使えることを確かめる。
+  if (!phrases.every(phrase => validTuning(phrase, phrase.moras.length))) throw invalidResponse();
+  return phrases;
 }
 
 // クエリの取得中に編集されても、合成を依頼された時点の指定を使う。

@@ -15,6 +15,7 @@ const emit = defineEmits<{
 const preview = shallowRef<EditedAccent[]>([]);
 watch([() => props.line.text, () => props.line.styleId], () => { preview.value = []; });
 const phrases = computed(() => props.line.accents ?? preview.value);
+const hasTuning = computed(() => props.line.accents?.some(hasMoraEdits));
 const group = useId();
 
 function load() {
@@ -26,13 +27,20 @@ function load() {
   });
 }
 
-function choose(index: number, accent: number) {
-  // 保存した初期位置と、現在のエンジンが選ぶ位置は異なることがある。
-  emit("change", phrases.value.map((phrase, i) => i === index ? { ...phrase, accent, autoAccent: undefined } : phrase));
+function selectedAccent(phrase: EditedAccent) {
+  // 取得直後は矢印キーで取得位置から移動できる。保存済みの自動位置は今のエンジンに任せる。
+  return props.line.accents && phrase.autoAccent ? "auto" : phrase.accent;
+}
+
+function choose(index: number, accent: number | "auto") {
+  const phrase = phrases.value[index];
+  tune(index, accent === "auto"
+    ? { ...phrase, accent: phrase.initialAccent, autoAccent: true }
+    : { ...phrase, accent, autoAccent: undefined });
 }
 
 function resetAccents() {
-  if (!phrases.value.some(hasMoraEdits)) return emit("change", undefined);
+  if (!hasTuning.value) return emit("change", undefined);
   emit("change", phrases.value.map<EditedAccent>(phrase => ({ ...phrase, accent: phrase.initialAccent, autoAccent: true })));
 }
 
@@ -56,7 +64,7 @@ function tune(index: number, edited: EditedAccent, group?: string) {
       <button :disabled="!line.accents?.some(phrase => !phrase.autoAccent)" @click="resetAccents">
         アクセントを初期化
       </button>
-      <span v-if="line.accents?.some(hasMoraEdits)">再取得すると高さ・長さの指定も解除されます。</span>
+      <span v-if="hasTuning">再取得すると高さ・長さの指定も解除されます。</span>
       <span v-if="line.accents?.some(phrase => !phrase.moraData)">高さ・長さを調整するにはアクセント句を再取得してください。</span>
       <div class="phrases">
         <fieldset v-for="(phrase, index) in phrases" :key="index">
@@ -67,14 +75,24 @@ function tune(index: number, edited: EditedAccent, group?: string) {
                 type="radio"
                 :name="`${group}-${index}`"
                 :value="i + 1"
-                :checked="phrase.accent === i + 1"
+                :checked="selectedAccent(phrase) === i + 1"
                 @change="choose(index, i + 1)"
               >
               {{ mora }}
             </label>
             <span v-if="phrase.isInterrogative">？</span>
             <span v-if="phrase.pause">{{ phrase.pause }}</span>
-            <button :disabled="phrase.accent === phrase.initialAccent" @click="choose(index, phrase.initialAccent)">
+            <label v-if="line.accents && (hasTuning || phrase.autoAccent)">
+              <input
+                type="radio"
+                :name="`${group}-${index}`"
+                value="auto"
+                :checked="selectedAccent(phrase) === 'auto'"
+                @change="choose(index, 'auto')"
+              >
+              自動（取得時は{{ phrase.initialAccent }}モーラ目）
+            </label>
+            <button :disabled="selectedAccent(phrase) === phrase.initialAccent" @click="choose(index, phrase.initialAccent)">
               {{ index + 1 }}句目を初期化
             </button>
           </div>

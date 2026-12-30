@@ -2,6 +2,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import { afterEach, expect, test, vi } from "vitest";
+import { applyAccents, readAccentPhrases } from "../service/talkAccent";
 import type { TalkAccentPhrase, TalkEngine } from "../service/talkEngine";
 import type { TalkLine } from "./editingData";
 import { downloadBlob } from "./downloadBlob";
@@ -17,6 +18,15 @@ const reading: TalkAccentPhrase = {
     { vowel: "a", initialPitch: 5, initialVowelLength: 0.2 },
     { vowel: "U", initialPitch: 0, initialVowelLength: 0.1, consonant: "s", initialConsonantLength: 0.08 },
   ],
+};
+
+const current = {
+  accent: 2,
+  moras: [
+    { text: "ア", vowel: "a", pitch: 5, vowel_length: 0.2 },
+    { text: "ス", vowel: "U", pitch: 0, vowel_length: 0.1, consonant: "s", consonant_length: 0.08 },
+  ],
+  pause_mora: { text: "、", vowel: "pau", pitch: 0, vowel_length: 0.33 },
 };
 
 afterEach(() => {
@@ -71,6 +81,53 @@ test("存在する項目だけを入力でき、位置と各項目の指定を�
   await click("再取得して初期化");
   expect(lines[0].accents).toBeUndefined();
   expect(pitch.attributes("aria-valuetext")).toBe("自動");
+  editor.unmount();
+});
+
+test("再取得で不正なモーラが返ったら、元の高さ・長さ・位置を解除しない", async () => {
+  const { editor, lines, engine, click, slider } = await setup();
+  expect(editor.get<HTMLInputElement>('input[type="radio"][value="1"]').element.checked).toBe(true);
+  await editor.get('input[type="radio"][value="2"]').setValue();
+  await slider("1モーラ目 ア 高さ（ピッチ）").setValue("4.6");
+  await slider("2モーラ目 ス 子音（秒）").setValue("0");
+  engine.getAccentPhrases.mockImplementationOnce(() => readAccentPhrases(Response.json([{
+    ...current, moras: [{ ...current.moras[0], pitch: -1 }, current.moras[1]],
+  }])));
+  await click("再取得して初期化");
+  expect(editor.text()).toContain("アクセント句を取得できません");
+  expect(lines[0].accents?.[0]).toMatchObject({
+    accent: 2, moraData: [{ pitch: 4.6 }, { consonantLength: 0 }],
+  });
+  await click("再取得して初期化");
+  expect(lines[0].accents).toBeUndefined();
+  editor.unmount();
+});
+
+test("モーラだけを復元した句は自動を表示し、取得時の位置も直接指定できる", async () => {
+  const saved = { ...reading, initialAccent: 1, autoAccent: true as const, pauseLength: 0 };
+  const { editor, lines, engine, click } = await setup([{ id: 0, text: "明日、", accents: [saved] }]);
+  const first = editor.get<HTMLInputElement>('input[type="radio"][value="1"]');
+  const automatic = editor.get<HTMLInputElement>('input[type="radio"][value="auto"]');
+  expect(automatic.element.labels?.[0].textContent?.trim()).toBe("自動（取得時は1モーラ目）");
+  expect(automatic.element.checked).toBe(true);
+  expect(first.element.checked).toBe(false);
+  await click("WAV 書き出し");
+  expect(applyAccents([current], engine.synthesize.mock.calls[0][4]!)).toBeUndefined();
+
+  await first.setValue();
+  expect(first.element.checked).toBe(true);
+  expect(automatic.element.checked).toBe(false);
+  expect(lines[0].accents?.[0].autoAccent).toBeUndefined();
+  expect(lines[0].accents?.[0].pauseLength).toBe(0);
+  await click("WAV 書き出し");
+  expect(applyAccents([current], engine.synthesize.mock.calls[1][4]!)).toEqual([{ ...current, accent: 1 }]);
+
+  await automatic.setValue();
+  expect(lines[0].accents).toEqual([saved]);
+  await click("1句目を初期化");
+  expect(first.element.checked).toBe(true);
+  expect(lines[0].accents?.[0].autoAccent).toBeUndefined();
+  expect(engine.getAccentPhrases).not.toHaveBeenCalled();
   editor.unmount();
 });
 

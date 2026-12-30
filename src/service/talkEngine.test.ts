@@ -285,6 +285,15 @@ test("表示した位置に変更がなければ再計算せず、元のクエ�
   expect(request.mock.calls[1][1]?.body).toBe(body);
 });
 
+test("取得した句に保存できないモーラが一つでもあれば、読み全体を受け付けない", async () => {
+  const request = vi.fn<typeof fetch>();
+  const engine = createTalkEngine(request);
+  for (const invalid of [{ pitch: -1 }, { vowel: "" }, { consonant: " " }, { text: "メ\n" }]) {
+    request.mockResolvedValueOnce(Response.json([rain, { ...rain, moras: [a, { ...me, ...invalid }] }]));
+    await expect(engine.getAccentPhrases("雨飴", 1)).rejects.toThrow(/応答/);
+  }
+});
+
 test("取得した句や再計算結果に不整合があれば合成しない", async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json([{ ...rain, accent: 3 }]));
   const engine = createTalkEngine(request);
