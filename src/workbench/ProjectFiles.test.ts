@@ -18,7 +18,7 @@ const style = 'select[aria-label="話者とスタイル"]';
 
 function setup(songEnabled = true) {
   vi.stubEnv("VITE_ENABLE_SONG", String(songEnabled));
-  const request = vi.fn(async (url: string) => {
+  const request = vi.fn<(url: string, options?: RequestInit) => Promise<Response>>(async url => {
     if (url.endsWith("/engine_manifest")) return Response.json({ frame_rate: 100 });
     const type = url.endsWith("/speakers") ? "talk" : "sing";
     return Response.json([{ name: "甲", styles: [0, 2, 3].map(id => ({ id, name: String(id), type })) }]);
@@ -61,6 +61,59 @@ function setup(songEnabled = true) {
   }
   return { app, button, request, confirm, click, open, save };
 }
+
+test("新規作成を中止すれば台本と楽譜が残り、確定後は非表示の画面も履歴が空になる", async () => {
+  const { app, click, button, save, confirm, request } = setup();
+  await app.get("ol input").setValue("朝");
+  await click("ソング");
+  await app.get("td button").trigger("click");
+  await app.get(".properties input").setValue("あ");
+  confirm.mockReturnValueOnce(false);
+  await click("新規作成");
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/トークとソングの両方.*未保存.*履歴/));
+  expect(button("元に戻す").element.disabled).toBe(false);
+  expect(app.get<HTMLInputElement>(".properties input").element.value).toBe("あ");
+  await click("トーク");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("朝");
+  expect(button("元に戻す").element.disabled).toBe(false);
+
+  await click("新規作成");
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  expect(button("元に戻す").element.disabled).toBe(true);
+  await click("ソング");
+  expect(app.findAll("td button.note")).toHaveLength(0);
+  expect(button("元に戻す").element.disabled).toBe(true);
+  expect(button("やり直す").element.disabled).toBe(true);
+  expect(JSON.parse(new TextDecoder().decode(await save()))).toEqual({
+    format: project.format, version: 1, talk: [{ text: "" }],
+  });
+  expect(request).not.toHaveBeenCalled();
+  app.unmount();
+});
+
+test("新規作成でトークの合成を中止し、先に選んだファイルの結果を持ち越さない", async () => {
+  const { app, click, confirm, request, open } = setup(false);
+  await app.get("ol input").setValue("初めの台本");
+  await click("エンジンに接続");
+  let respond!: (value: Response) => void;
+  request.mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+  await click("再生");
+  const signal = request.mock.calls[1][1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  let finish!: (data: ArrayBuffer) => void;
+  await open(new Promise(resolve => { finish = resolve; }), "テキスト読み込み");
+  await click("新規作成");
+  expect(signal?.aborted).toBe(true);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm.mock.calls[0][0]).not.toContain("ソング");
+  respond(Response.json({}));
+  finish(new TextEncoder().encode("古い台本").buffer);
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(app.get<HTMLInputElement>("ol input").element.value).toBe("");
+  expect(request).toHaveBeenCalledTimes(2);
+  app.unmount();
+});
 
 test("非表示のトークも保存し、再接続後に両画面の指定値と自動値を復元する", async () => {
   const { app, request, click, save, open } = setup();
