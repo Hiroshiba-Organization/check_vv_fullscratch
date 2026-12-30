@@ -19,7 +19,7 @@ const group = useId();
 
 function load() {
   emit("load", result => {
-    preview.value = result.map(phrase => ({
+    preview.value = result.map<EditedAccent>(phrase => ({
       ...phrase, initialAccent: phrase.accent, autoAccent: phrase.moraData ? true : undefined,
     }));
     if (props.line.accents) emit("change", undefined);
@@ -33,7 +33,7 @@ function choose(index: number, accent: number) {
 
 function resetAccents() {
   if (!phrases.value.some(hasMoraEdits)) return emit("change", undefined);
-  emit("change", phrases.value.map(phrase => ({ ...phrase, accent: phrase.initialAccent, autoAccent: true })));
+  emit("change", phrases.value.map<EditedAccent>(phrase => ({ ...phrase, accent: phrase.initialAccent, autoAccent: true })));
 }
 
 function tune(index: number, edited: EditedAccent, group?: string) {

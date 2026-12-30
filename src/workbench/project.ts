@@ -23,6 +23,7 @@ function validPhrase(value: unknown) {
     "moraData", "initialPauseLength", "pauseLength", "autoAccent"])) return false;
   const { moras, accent, initialAccent, pause, isInterrogative } = value;
   if (!Array.isArray(moras) || !moras.length || !moras.every(mora => singleLine(mora) && mora.length > 0)) return false;
+  if (value.autoAccent && accent !== initialAccent) return false;
   return [accent, initialAccent].every(position =>
     typeof position === "number" && Number.isInteger(position) && position >= 1 && position <= moras.length) &&
     (pause === undefined || (singleLine(pause) && pause.length > 0)) &&

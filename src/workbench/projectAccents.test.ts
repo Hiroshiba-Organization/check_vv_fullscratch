@@ -43,7 +43,7 @@ test("句・モーラ・位置が不正な行は読み込まない", async () =>
 
 const mora = { vowel: "a", initialPitch: 4, initialVowelLength: 0.15 };
 const adjusted = {
-  ...phrase, autoAccent: true as const, initialPauseLength: 0.3, pauseLength: 0,
+  ...phrase, accent: 1, autoAccent: true as const, initialPauseLength: 0.3, pauseLength: 0,
   moraData: [
     { ...mora, pitch: 6.5, vowelLength: 0 },
     { vowel: "e", initialPitch: 5, initialVowelLength: 0.16, consonant: "m", initialConsonantLength: 0.07, consonantLength: 0 },
@@ -57,7 +57,7 @@ test("自動の位置や未指定の長さと、音高や 0 秒の指定を区�
 
 test("モーラの数や指定対象、値の範囲と型が不正なファイルは受け付けない", async () => {
   for (const change of [
-    { autoAccent: 1 }, { moraData: null }, { moraData: [mora] }, { moraData: [null, mora] },
+    { autoAccent: 1 }, { accent: 2 }, { moraData: null }, { moraData: [mora] }, { moraData: [null, mora] },
     { pause: undefined }, { initialPauseLength: null }, { pauseLength: -0.01 }, { pauseLength: 1.01 },
     ...[
       { initialPitch: 0, pitch: 4 }, { pitch: "5" }, { pitch: 6.51 }, { pitch: 2.99 },

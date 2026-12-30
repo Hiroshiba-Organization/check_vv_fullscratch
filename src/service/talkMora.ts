@@ -14,6 +14,7 @@ export type PhraseTuning = {
   moraData?: readonly MoraSetting[];
   initialPauseLength?: number;
   pauseLength?: number;
+  // 旧ファイルでは保存された位置はすべて明示指定。
   autoAccent?: true;
 };
 
@@ -55,11 +56,11 @@ function validMoraSetting(value: unknown) {
 
 export function validTuning(phrase: Record<string, unknown>, count: number) {
   const { moraData, pause, initialPauseLength, pauseLength, autoAccent } = phrase;
+  if (autoAccent !== undefined && autoAccent !== true) return false;
   if (moraData === undefined) {
-    return initialPauseLength === undefined && pauseLength === undefined && autoAccent === undefined;
+    return initialPauseLength === undefined && pauseLength === undefined;
   }
   return Array.isArray(moraData) && moraData.length === count && moraData.every(validMoraSetting) &&
-    (autoAccent === undefined || autoAccent === true) &&
     (pause === undefined ? initialPauseLength === undefined && pauseLength === undefined :
       initialValue(initialPauseLength) && (pauseLength === undefined || validValue(pauseLength, "pauseLength")));
 }
