@@ -362,6 +362,7 @@ function onBeforeInput(event: InputEvent, index: number) {
     <div :class="{ connected: styles.length }">
       <TalkParameterPanel
         v-if="styles.length"
+        :line-id="selectedLine.id"
         :line-number="targetNumber"
         :values="selectedLine.adjustments"
         @adjust="adjust"

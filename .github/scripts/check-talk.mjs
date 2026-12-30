@@ -165,6 +165,68 @@ test("Chrome で中央の行から Tab で話者と再生に移動し、再生�
   assert.deepEqual(await readFile(await download.path()), wav);
 });
 
+test("Chrome で調整値を直接入力し、他の指定を残して 1 項目だけ自動に戻す", async t => {
+  const wav = silentWav(0.1);
+  const queries = [];
+  const page = await openEditor(t, (route, { pathname }) => {
+    if (pathname === "/synthesis") queries.push(route.request().postDataJSON());
+    return respondToTalk(route, pathname, wav);
+  });
+  const rows = await enterLines(page, ["朝", "昼"]);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const edit = label => page.getByRole("button", { name: label + "の数値を編集" });
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("textbox");
+  await button("エンジンに接続").click();
+  await edit("話速").press("Enter");
+  await input.fill("2.1");
+  await input.press("Enter");
+  await dialog.getByRole("alert").waitFor();
+  await input.fill("１．２５");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.ok(await dialog.isVisible());
+  await input.press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await edit("話速").evaluate(isFocused));
+
+  await edit("音高").click();
+  await input.fill("0.0000001");
+  await input.press("Enter");
+  await edit("音高").click();
+  assert.equal(Number(await input.inputValue()), 0.0000001);
+  await button("適用").click();
+  await dialog.waitFor({ state: "hidden" });
+
+  await edit("音高").click();
+  await input.fill("－０．０８");
+  await button("適用").click();
+  await edit("開始無音（秒）").click();
+  await input.fill("0");
+  await input.press("Enter");
+  await edit("音高").click();
+  await button("自動に戻す").click();
+  assert.equal(await edit("音高").textContent(), "自動");
+  await page.keyboard.press("Control+z");
+  assert.equal(await edit("音高").textContent(), "-0.08");
+  await page.keyboard.press("Control+y");
+  assert.equal(await edit("音高").textContent(), "自動");
+
+  await edit("話速").click();
+  await input.fill("1.5");
+  await input.press("Escape");
+  await rows.first().focus();
+  assert.equal(await edit("話速").textContent(), "自動");
+  await rows.nth(1).focus();
+  assert.equal(await edit("話速").textContent(), "1.25");
+  const [saved] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+  const data = JSON.parse(await readFile(await saved.path(), "utf8"));
+  assert.deepEqual(data.talk[1].adjustments, { speedScale: 1.25, prePhonemeLength: 0 });
+  await Promise.all([page.waitForEvent("download"), button("WAV 書き出し").click()]);
+  assert.equal(queries[0].speedScale, 1.25);
+  assert.equal(queries[0].pitchScale, 0);
+  assert.equal(queries[0].prePhonemeLength, 0);
+});
+
 test("Chrome で全行を書き出すと、空白行を飛ばし、行ごとの設定で合成した音声を順に結合して保存する", async t => {
   const morning = silentWav(0.01);
   const evening = silentWav(0.02);
