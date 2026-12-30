@@ -5,9 +5,10 @@ import { test } from "node:test";
 import { URL } from "node:url";
 import { openEditor, respondToTalk, silentWav } from "./editor-fixture.mjs";
 
-test("Chrome でトークとソングを行き来し、編集した台本を連続再生して歌声を保存する", async t => {
+async function openWorkbench(t) {
   const talkWav = silentWav(1);
   const songWav = silentWav(2);
+  const enginePaths = [];
   const texts = [];
   const songRequests = [];
   const frameQuery = {
@@ -15,10 +16,15 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
     volumeScale: 1, outputSamplingRate: 8000, outputStereo: false,
   };
   const page = await openEditor(t, (route, { pathname, searchParams }) => {
+    enginePaths.push(pathname);
     if (pathname === "/singers") return route.fulfill({ json: [
       { name: "甲", styles: [
         { id: 6, type: "singing_teacher", name: "歌い方" },
         { id: 3, type: "frame_decode", name: "歌声" },
+      ] },
+      { name: "乙", styles: [
+        { id: 8, type: "singing_teacher", name: "歌い方" },
+        { id: 9, type: "frame_decode", name: "歌声" },
       ] },
     ] });
     if (pathname === "/engine_manifest") return route.fulfill({ json: { frame_rate: 100 } });
@@ -32,6 +38,11 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
     return respondToTalk(route, pathname, talkWav);
   }, "dist-song");
   const button = name => page.getByRole("button", { name, exact: true });
+  return { page, button, enginePaths, texts, songRequests, frameQuery, songWav };
+}
+
+test("Chrome でトークとソングを行き来し、編集した台本を連続再生して歌声を保存する", async t => {
+  const { page, button, texts, songRequests, frameQuery, songWav } = await openWorkbench(t);
 
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
@@ -96,4 +107,91 @@ test("Chrome でトークとソングを行き来し、編集した台本を連�
   ]);
   assert.equal(download.suggestedFilename(), "ソング.wav");
   assert.deepEqual(await readFile(await download.path()), songWav);
+});
+
+test("Chrome で編集データを開き直し、再接続後に保存した設定でトークとソングを合成する", async t => {
+  const { page, button, enginePaths, texts, songRequests, frameQuery } = await openWorkbench(t);
+  const rows = page.getByRole("textbox", { name: /^\d+\s*行目$/ });
+  const style = page.getByRole("combobox", { name: "話者とスタイル" });
+  const speed = page.getByRole("slider", { name: "話速" });
+  await rows.first().fill("朝");
+  await button("エンジンに接続").click();
+  await style.selectOption("7");
+  await speed.press("End");
+  await rows.first().press("Enter");
+  await rows.nth(1).press("Enter");
+  await rows.nth(2).fill("夜");
+
+  await button("ソング").click();
+  await button("D4・3マス目・空き").click();
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  const length = page.getByRole("combobox", { name: "長さ" });
+  await lyric.fill("ら");
+  await length.selectOption("3");
+  await button("エンジンに接続").click();
+  const teacher = page.getByRole("combobox", { name: "歌い方" });
+  const voice = page.getByRole("combobox", { name: "歌声" });
+  const tempo = page.getByRole("spinbutton", { name: /テンポ/ });
+  await teacher.selectOption("8");
+  await voice.selectOption("9");
+  await tempo.fill("75");
+
+  enginePaths.length = 0;
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    button("編集データを保存").click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "編集データ.json");
+  const file = await download.path();
+  await page.reload();
+  assert.equal(await rows.first().inputValue(), "");
+  await rows.first().fill("編集中");
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button("編集データを開く").click(),
+  ]);
+  const [confirmation] = await Promise.all([
+    page.waitForEvent("dialog").then(async dialog => {
+      await dialog.accept();
+      return dialog;
+    }),
+    chooser.setFiles(file),
+  ]);
+  assert.equal(confirmation.type(), "confirm");
+  assert.match(confirmation.message(), /トークとソングの両方.*置き換え/);
+  await rows.nth(2).waitFor();
+  assert.deepEqual(await rows.evaluateAll(inputs => inputs.map(input => input.value)), ["朝", "", "夜"]);
+  await button("ソング").click();
+  await button("D4・3マス目・3マス目から3マス・ら").click();
+  assert.equal(await lyric.inputValue(), "ら");
+  assert.equal(await length.inputValue(), "3");
+  assert.deepEqual(enginePaths, [], "両画面を復元してもエンジンに接続しない");
+
+  await button("エンジンに接続").click();
+  assert.equal(await teacher.inputValue(), "8");
+  assert.equal(await voice.inputValue(), "9");
+  assert.equal(await tempo.inputValue(), "75");
+  await Promise.all([page.waitForEvent("download"), button("WAV 書き出し").click()]);
+  // 75 BPM では 1 マスが 20 フレーム。冒頭の 2 マスに余白 16 フレームが加わる。
+  assert.deepEqual(songRequests, [
+    ["/sing_frame_audio_query", "8", { notes: [
+      { key: null, frame_length: 56, lyric: "" },
+      { key: 62, frame_length: 60, lyric: "ら" },
+      { key: null, frame_length: 16, lyric: "" },
+    ] }],
+    ["/frame_synthesis", "9", frameQuery],
+  ]);
+
+  await button("トーク").click();
+  await button("エンジンに接続").click();
+  assert.equal(await style.inputValue(), "7");
+  assert.equal(await speed.inputValue(), "2");
+  const [synthesis] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === "/synthesis"),
+    page.waitForEvent("download"),
+    button("WAV 書き出し").click(),
+  ]);
+  assert.deepEqual(texts, ["朝"]);
+  assert.equal(new URL(synthesis.url()).searchParams.get("speaker"), "7");
+  assert.equal(synthesis.postDataJSON().speedScale, 2);
 });
