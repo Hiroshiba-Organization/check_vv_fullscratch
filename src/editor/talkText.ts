@@ -1,8 +1,10 @@
+import { checkedAdjustments } from "../service/talkEngine";
+
 const maxBytes = 1024 * 1024;
 const maxProjectBytes = 16 * maxBytes;
 const maxLines = 1000;
 
-export type TalkFileFormat = "text" | "vvproj";
+export type TalkFileFormat = "text" | "vvproj" | "vvproj-values";
 
 export function createTalkText(lines: string[]) {
   // 先頭の文字が U+FEFF でも、読み込み時に本文を失わないよう BOM を付ける。
@@ -17,7 +19,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function projectLines(source: string) {
+function projectLines(source: string, withAdjustments: boolean) {
   let project: unknown;
   try {
     project = JSON.parse(source);
@@ -42,17 +44,27 @@ function projectLines(source: string) {
     if (!isRecord(item) || typeof item.text !== "string") {
       throw new Error(`トークの ${index + 1} 行目の文章が見つかりません。`);
     }
-    if (/[\r\n]/.test(item.text)) {
+    const text = item.text;
+    if (/[\r\n]/.test(text)) {
       throw new Error(`トークの ${index + 1} 行目に改行があるため取り込めません。`);
     }
-    bytes += encoder.encode(item.text).byteLength;
+    bytes += encoder.encode(text).byteLength;
     if (bytes > maxBytes) throw new Error("取り込む文章が 1 MiB を超えています。");
-    return item.text;
+    const query = item.query;
+    if (!withAdjustments || query === undefined) return { text };
+    if (!isRecord(query)) throw new Error(`トークの ${index + 1} 行目の調整値の形式を確認してください。`);
+    try {
+      const adjustments = checkedAdjustments(query);
+      return Object.keys(adjustments).length ? { text, adjustments } : { text };
+    } catch (error) {
+      if (error instanceof Error) throw new Error(`トークの ${index + 1} 行目の${error.message}`, { cause: error });
+      throw error;
+    }
   });
 }
 
 export async function readTalkText(file: Blob, format: TalkFileFormat = "text") {
-  if (format === "vvproj") {
+  if (format !== "text") {
     if (file.size > maxProjectBytes) throw new Error("16 MiB 以下のプロジェクトを選択してください。");
   } else if (file.size > maxBytes) {
     throw new Error("1 MiB 以下の台本を選択してください。");
@@ -66,8 +78,8 @@ export async function readTalkText(file: Blob, format: TalkFileFormat = "text") 
   } catch {
     throw new Error("UTF-8 のファイルを選択してください。");
   }
-  if (format === "vvproj") return projectLines(text);
+  if (format !== "text") return projectLines(text, format === "vvproj-values");
   const lines = text.split(/\r\n?|\n/, maxLines + 1);
   if (lines.length > maxLines) throw new Error("1000 行以下の台本を選択してください。");
-  return lines;
+  return lines.map(text => ({ text }));
 }

@@ -59,10 +59,12 @@ const project = new TextEncoder().encode(JSON.stringify({
   talk: { audioKeys: ["a"], audioItems: { a: { text: "新しい文章", voice: { styleId: 2 }, query: { speedScale: 2 } } } },
 })).buffer;
 
-test("プロジェクトの取り込みで編集中の変更やエラーがあれば確認に進まず元の文章を保つ", async () => {
+const projectImports = [".vvproj から文章のみ取り込み", ".vvproj から文章と調整値を取り込み"];
+
+test.each(projectImports)("%s中の編集やエラーがあれば確認に進まず元の文章を保つ", async label => {
   const editor = mount(TalkEditor);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  const button = editor.findAll("button").find(item => item.text().includes(".vvproj"))!;
+  const button = editor.findAll("button").find(item => item.text() === label)!;
   let finish!: (value: ArrayBuffer) => void;
   selectFile(new Promise(resolve => { finish = resolve; }), ".vvproj");
   await button.trigger("click");
@@ -112,5 +114,34 @@ test("取り込みを承諾したときだけ音声を止め、文章だけを�
   expect(editor.get("output").text()).toBe("自動");
   expect(editor.get<HTMLSelectElement>('select[aria-label="話者とスタイル"]').element.value).toBe("0");
   expect(engine.synthesize).toHaveBeenCalledOnce();
+  editor.unmount();
+});
+
+test("文章と調整値はエンジン未接続で取り込み、検証エラーや確認取消では元の値を保つ", async () => {
+  const lines = [{ id: 0, text: "元の台本", adjustments: { speedScale: 1.3 } }];
+  const request = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("通信禁止"));
+  const editor = mount(TalkEditor, { props: { modelValue: lines } });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const button = editor.findAll("button").find(item => item.text() === ".vvproj から文章と調整値を取り込み")!;
+  expect(editor.get("#" + button.attributes("aria-describedby")).text()).toMatch(/話者.*アクセント.*モーラ.*ソング/);
+  async function load(data: ArrayBuffer) {
+    selectFile(Promise.resolve(data), ".vvproj");
+    await button.trigger("click");
+    await flushPromises();
+  }
+  const invalid = {
+    audioKeys: ["a", "b"],
+    audioItems: { a: { text: "朝" }, b: { text: "夜", query: { intonationScale: 2.01 } } },
+  };
+  await load(new TextEncoder().encode(JSON.stringify(invalid)).buffer);
+  expect(editor.get('[role="alert"]').text()).toMatch(/2 行目の抑揚.*範囲/);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(lines).toEqual([{ id: 0, text: "元の台本", adjustments: { speedScale: 1.3 } }]);
+  await load(project);
+  expect(lines).toEqual([{ id: 0, text: "元の台本", adjustments: { speedScale: 1.3 } }]);
+  await load(project);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(lines).toEqual([{ id: 1, text: "新しい文章", adjustments: { speedScale: 2 } }]);
+  expect(request).not.toHaveBeenCalled();
   editor.unmount();
 });

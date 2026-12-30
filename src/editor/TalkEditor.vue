@@ -98,7 +98,7 @@ function saveText() {
 function chooseText(format: TalkFileFormat) {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = format === "vvproj" ? ".vvproj" : ".txt,text/plain";
+  input.accept = format === "text" ? ".txt,text/plain" : ".vvproj";
   input.onchange = () => {
     const file = input.files?.[0];
     if (file) loadText(file, format);
@@ -111,7 +111,7 @@ async function loadText(file: File, format: TalkFileFormat) {
   reading.value = format;
   fileMessage.value = "";
   try {
-    const texts = await readTalkText(file, format);
+    const imported = await readTalkText(file, format);
     if (revision !== editRevision) {
       fileMessage.value = "読み込み中に編集されたため、台本の置き換えを中止しました。";
       return;
@@ -122,7 +122,7 @@ async function loadText(file: File, format: TalkFileFormat) {
     if (hasContent && !window.confirm("現在の台本を選択したファイルの内容で置き換えますか？")) return;
     markEdited();
     clear();
-    lines.value.splice(0, lines.value.length, ...texts.map(text => ({ id: nextId++, text })));
+    lines.value.splice(0, lines.value.length, ...imported.map(line => ({ ...line, id: nextId++ })));
     await focusLine({ index: 0 });
   } catch (error) {
     fileMessage.value = error instanceof Error ? error.message : "台本を読み込めませんでした。";
@@ -293,6 +293,9 @@ function onBeforeInput(event: InputEvent, index: number) {
         <button :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj')">
           {{ reading === "vvproj" ? "取り込み中…" : ".vvproj から文章のみ取り込み" }}
         </button>
+        <button :disabled="!!reading" aria-describedby="project-scope" @click="chooseText('vvproj-values')">
+          {{ reading === "vvproj-values" ? "取り込み中…" : ".vvproj から文章と調整値を取り込み" }}
+        </button>
       </div>
     </header>
     <section class="voice" aria-label="トークの音声">
@@ -332,7 +335,7 @@ function onBeforeInput(event: InputEvent, index: number) {
     />
     <p>
       Enter で次の行を追加できます。入力内容は自動保存されません。
-      <span id="project-scope">.vvproj から話者・調声・ソングは取り込みません。</span>
+      <span id="project-scope">.vvproj から話者・アクセント・モーラの調整・ソングは取り込みません。</span>
     </p>
     <p v-if="fileMessage" role="alert">{{ fileMessage }}</p>
     <div :class="{ connected: styles.length }">
