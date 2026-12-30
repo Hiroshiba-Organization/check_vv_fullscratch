@@ -30,6 +30,11 @@ function selectLine(index: number) {
   }
 }
 
+const targetNumber = computed({
+  get: () => selected.value + 1,
+  set: (lineNumber: number) => selectLine(lineNumber - 1),
+});
+
 const canSpeak = computed(() => !active.value && !!selectedLine.value.text.trim());
 
 function synthesize(download: boolean) {
@@ -138,7 +143,12 @@ function onKeydown(event: KeyboardEvent, index: number) {
     <section class="voice" aria-label="トークの音声">
       <button v-if="!styles.length" :disabled="!!active" @click="connect">エンジンに接続</button>
       <template v-else>
-        <span>{{ selected + 1 }}行目</span>
+        <Label for="talk-target">対象行</Label>
+        <select id="talk-target" v-model="targetNumber">
+          <option v-for="(line, index) in lines" :key="line.id" :value="index + 1">
+            {{ index + 1 }}行目
+          </option>
+        </select>
         <select v-model="styleId" aria-label="話者とスタイル">
           <option v-for="style in styles" :key="style.id" :value="style.id">
             {{ style.speakerName }}（{{ style.styleName }}）

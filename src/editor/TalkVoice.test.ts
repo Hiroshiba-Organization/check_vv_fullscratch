@@ -52,12 +52,13 @@ test("接続時だけ話者一覧を取得し、行ごとに選択したスタ�
   await editor.get("input").setValue("朝");
   expect(engine.listStyles).not.toHaveBeenCalled();
   await click("エンジンに接続");
-  expect(editor.get("select").text()).toContain("乙");
-  await editor.get("select").setValue("2");
+  const style = editor.get<HTMLSelectElement>('select[aria-label="話者とスタイル"]');
+  expect(style.text()).toContain("乙");
+  await style.setValue("2");
   await editor.get("input").trigger("keydown", { key: "Enter" });
   await click("再生");
   expect(engine.synthesize).not.toHaveBeenCalled();
-  expect(editor.get("select").element.value).toBe("0");
+  expect(style.element.value).toBe("0");
   await editor.findAll("input")[1].setValue("夜");
   await click("再生");
   expect(engine.synthesize).toHaveBeenLastCalledWith("夜", 0, expect.any(AbortSignal));
@@ -66,13 +67,43 @@ test("接続時だけ話者一覧を取得し、行ごとに選択したスタ�
   expect(pause).toHaveBeenCalledOnce();
   expect(revokeURL).toHaveBeenCalledWith("blob:音声");
   await editor.get("input").trigger("focus");
-  expect(editor.get("select").element.value).toBe("2");
+  expect(style.element.value).toBe("2");
   await click("再生");
   expect(engine.synthesize).toHaveBeenLastCalledWith("朝", 2, expect.any(AbortSignal));
   audio.dispatchEvent(new Event("ended"));
   await nextTick();
   expect(revokeURL).toHaveBeenCalledTimes(2);
   expect(editor.text()).not.toContain("再生中");
+  editor.unmount();
+});
+
+test("音声欄から中間行を選んで、その行の文章とスタイルで再生と書き出しができる", async () => {
+  const { editor, click, engine, play, pause, download } = setup();
+  await click("エンジンに接続");
+  await editor.get("input").setValue("朝");
+  await editor.get("input").trigger("keydown", { key: "Enter" });
+  await editor.findAll("input")[1].setValue("昼");
+  const style = editor.get<HTMLSelectElement>('select[aria-label="話者とスタイル"]');
+  await style.setValue("2");
+  await editor.findAll("input")[1].trigger("keydown", { key: "Enter" });
+  await editor.findAll("input")[2].setValue("夜");
+  await click("再生");
+
+  const target = editor.get<HTMLSelectElement>("#talk-target");
+  expect(target.element.value).toBe("3");
+  await target.setValue("2");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(style.element.value).toBe("2");
+  await click("再生");
+  expect(engine.synthesize).toHaveBeenLastCalledWith("昼", 2, expect.any(AbortSignal));
+  expect(play).toHaveBeenCalledTimes(2);
+  await click("停止");
+
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  await click("WAV 書き出し");
+  expect(engine.synthesize).toHaveBeenNthCalledWith(3, "昼", 2, expect.any(AbortSignal));
+  expect(download).toHaveBeenCalledWith("2行目.wav");
+  vi.runAllTimers();
   editor.unmount();
 });
 
@@ -112,7 +143,7 @@ test.each(["停止", "行切替", "削除", "スタイル", "画面切替", "終
     case "停止": await click("停止"); break;
     case "行切替": await editor.get("input").trigger("focus"); break;
     case "削除": await editor.get('[aria-label="2行目を削除"]').trigger("click"); break;
-    case "スタイル": await editor.get("select").setValue("2"); break;
+    case "スタイル": await editor.get<HTMLSelectElement>('select[aria-label="話者とスタイル"]').setValue("2"); break;
     case "画面切替": visible.value = false; await nextTick(); break;
     case "終了": editor.unmount(); break;
   }
