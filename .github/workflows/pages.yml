@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      heading: ${{ steps.check.outputs.heading }}
     steps:
       # Actions の式では大文字・小文字を区別しないため、完全一致も確認する。
       - run: test "$GITHUB_REF" = refs/heads/main
@@ -24,6 +26,7 @@ jobs:
         with:
           node-version: 24
       - name: ブラウザー版のビルドと検証
+        id: check
         run: |
           npm install --global pnpm@10.34.6
           pnpm install --frozen-lockfile
@@ -50,17 +53,18 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   smoke:
-    needs: deploy
+    needs: [build, deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: 公開先でトーク画面の表示を確認
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+          HEADING: ${{ needs.build.outputs.heading }}
         shell: bash
         run: |
           for attempt in {1..6}; do
-            if google-chrome --headless --dump-dom "$PAGE_URL" | grep -F '<h1>トーク</h1>' > /dev/null; then
+            if google-chrome --headless --dump-dom "$PAGE_URL" | grep -E -- "${HEADING:?}" > /dev/null; then
               exit 0
             fi
             echo "トーク画面の反映を待っています（${attempt} 回目）"
