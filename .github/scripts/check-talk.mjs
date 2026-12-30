@@ -59,6 +59,9 @@ async function openSaved(page, file, accept) {
 
 test("Chrome で行の複製を取り消してやり直し、キー操作で保存した台本を開く", async t => {
   const page = await openEditor(t);
+  // 最初の Ctrl+O を押す前から監視し、取り消しと再選択で 1 回ずつ開くことも確かめる。
+  let opened = 0;
+  page.on("filechooser", () => opened++);
   const rows = await enterLines(page, ["晴れ。"]);
   assert.equal(await page.getByRole("button", { name: "ショートカット設定" }).count(), 0);
   const texts = () => rows.evaluateAll(inputs => inputs.map(input => input.value));
@@ -87,9 +90,11 @@ test("Chrome で行の複製を取り消してやり直し、キー操作で保�
   await rows.nth(1).fill("保存後の変更");
 
   await openSaved(page, file, false);
+  assert.equal(opened, 1);
   assert.deepEqual(await texts(), ["晴れ。", "保存後の変更"]);
   await rows.nth(1).focus();
   await openSaved(page, file, true);
+  assert.equal(opened, 2);
   assert.deepEqual(await texts(), ["晴れ。", "晴れ。"]);
   assert.ok(await page.getByRole("button", { name: "元に戻す" }).isDisabled());
   await rows.first().press("Control+z");
