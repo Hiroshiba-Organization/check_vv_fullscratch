@@ -32,3 +32,24 @@ test("削除後に隣の行へ移り、最後の行を消しても空欄に入�
   expect(document.activeElement).toBe(editor.get("input").element);
   editor.unmount();
 });
+
+test("変換確定と未登録キーを通し、長押しで行を増やさない", async () => {
+  const editor = mount(TalkEditor);
+  const input = editor.get("input").element;
+  function press(options: KeyboardEventInit) {
+    const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, ...options });
+    input.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  expect(press({ isComposing: true })).toBe(false);
+  expect(press({ keyCode: 229 })).toBe(false);
+  expect(press({ key: "a" })).toBe(false);
+  expect(press({ repeat: true })).toBe(true);
+  await editor.vm.$nextTick();
+  expect(editor.findAll("input")).toHaveLength(1);
+  expect(press({ shiftKey: true })).toBe(true);
+  await editor.vm.$nextTick();
+  expect(editor.findAll("input")).toHaveLength(2);
+  editor.unmount();
+});
