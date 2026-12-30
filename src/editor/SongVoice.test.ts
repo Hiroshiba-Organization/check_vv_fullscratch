@@ -45,7 +45,8 @@ function setup() {
     render: () => h(KeepAlive, () => visible.value ? h(SongEditor, { engine }) : null),
   }, { attachTo: document.body });
   async function click(name: string) {
-    const button = editor.findAll("section button, header button, .measures button").find(b => b.text() === name);
+    const button = editor.findAll("section button, header button, .measures button, .range button")
+      .find(b => b.text() === name);
     if (!button) throw new Error(name);
     await button.trigger("click");
     await flushPromises();
@@ -119,6 +120,23 @@ test("表示中の小節に音符がなくても、曲の先頭から数えた�
   expect(editor.find("td button.note").exists()).toBe(false);
   await click("再生");
   expect(engine.synthesize.mock.calls[0][0]).toEqual([{ pitch: "C4", start: 32, length: 3, lyric: "あ" }]);
+  editor.unmount();
+});
+
+test("表示外の単音も合成し、音域の表示切替では再生を続け、音域の追加で止める", async () => {
+  const { editor, click, engine, pause } = setup();
+  await click("高音を広げる");
+  await editor.get('button[aria-label^="F♯5・1マス目・"]').trigger("click");
+  await editor.get(".properties input").setValue("あ");
+  await click("低い音域へ");
+  expect(editor.find("td button.note").exists()).toBe(false);
+  await click("エンジンに接続");
+  await click("再生");
+  expect(engine.synthesize.mock.calls[0][0]).toEqual([{ pitch: "F♯5", start: 1, length: 1, lyric: "あ" }]);
+  await click("高い音域へ");
+  expect(pause).not.toHaveBeenCalled();
+  await click("低音を広げる");
+  expect(pause).toHaveBeenCalledOnce();
   editor.unmount();
 });
 

@@ -77,12 +77,25 @@ test("冒頭の空小節を休符に含め、2 小節目から 3 小節目に続
   });
 });
 
+test.each([
+  { pitch: "C2", key: 36 }, { pitch: "B3", key: 59 }, { pitch: "C4", key: 60 },
+  { pitch: "C5", key: 72 }, { pitch: "F♯6", key: 90 }, { pitch: "C7", key: 96 },
+])("単音 $pitch のノート番号を歌声合成に送る", async ({ pitch, key }) => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(query))
+    .mockResolvedValueOnce(new Response(wav));
+  await createSongEngine(request).synthesize([{ ...note, pitch }], options);
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).notes[1].key).toBe(key);
+});
+
 test("無効な入力や音符の重複は通信前にエラーにする", async () => {
   const request = vi.fn<typeof fetch>();
   const { synthesize } = createSongEngine(request);
   await expect(synthesize([], options)).rejects.toThrow(/音符/);
   await expect(synthesize([note, note], options)).rejects.toThrow(/重な/);
   await expect(synthesize([{ ...note, pitch: "H4" }], options)).rejects.toThrow(/音高/);
+  await expect(synthesize([{ ...note, pitch: "B1" }], options)).rejects.toThrow(/音高/);
+  await expect(synthesize([{ ...note, pitch: "C♯7" }], options)).rejects.toThrow(/音高/);
   await expect(synthesize([{ ...note, lyric: " " }], options)).rejects.toThrow(/歌詞/);
   await expect(synthesize([{ ...note, length: 0 }], options)).rejects.toThrow(/長さ/);
   await expect(synthesize([note], { ...options, tempo: 0 })).rejects.toThrow(/テンポ/);

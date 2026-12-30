@@ -1,11 +1,10 @@
 import { createEngineRequest, invalidResponse, isStyleId, readStyles, readWav, type EngineStyle } from "./engineRequest";
+import { noteNumber } from "./songPitch";
 
 export type SongEngine = ReturnType<typeof createSongEngine>;
 export type SongStyle = EngineStyle;
 export type SongNote = { pitch: string; start: number; length: number; lyric: string };
 export type SongOptions = { tempo: number; frameRate: number; teacherId: number; voiceId: number };
-
-const keys = ["C4", "C♯4", "D4", "D♯4", "E4", "F4", "F♯4", "G4", "G♯4", "A4", "A♯4", "B4", "C5"];
 
 function makeScore(notes: readonly SongNote[], { tempo, frameRate }: SongOptions) {
   if (!notes.length) throw new Error("音符を追加してください。");
@@ -25,8 +24,8 @@ function makeScore(notes: readonly SongNote[], { tempo, frameRate }: SongOptions
       throw new Error("音符の開始位置と長さを確認してください。");
     }
     if (start < previousEnd) throw new Error("音符が重なっています。");
-    const pitch = keys.indexOf(note.pitch);
-    if (pitch < 0) throw new Error("音符の音高を確認してください。");
+    const key = noteNumber(note.pitch);
+    if (key === undefined) throw new Error("音符の音高を確認してください。");
     if (typeof note.lyric !== "string" || !note.lyric.trim()) throw new Error(`${note.start}マス目の歌詞を入力してください。`);
 
     const rest = frame(start) - frame(previousEnd) + (score.length ? 0 : padding);
@@ -35,7 +34,7 @@ function makeScore(notes: readonly SongNote[], { tempo, frameRate }: SongOptions
       throw new Error("テンポと音符の長さを確認してください。");
     }
     if (rest > 0) score.push({ key: null, frame_length: rest, lyric: "" });
-    score.push({ key: 60 + pitch, frame_length: duration, lyric: note.lyric.trim() });
+    score.push({ key, frame_length: duration, lyric: note.lyric.trim() });
     previousEnd = end;
   }
   score.push({ key: null, frame_length: padding, lyric: "" });

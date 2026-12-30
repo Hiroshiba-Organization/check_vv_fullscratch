@@ -1,7 +1,8 @@
 import {
-  initialTempo, maxMeasures, newSong, pitches, stepsPerMeasure, type SongData, type TalkLine,
+  initialTempo, maxMeasures, newSong, stepsPerMeasure, type SongData, type TalkLine,
 } from "../editor/editingData";
 import { isStyleId } from "../service/engineRequest";
+import { initialRange, maxOctave, minOctave, pitches, rowInRange, type PitchRange } from "../service/songPitch";
 import { talkParameters } from "../service/talkEngine";
 import { validTuning } from "../service/talkMora";
 
@@ -47,14 +48,22 @@ function validLine(line: unknown): line is SavedLine {
   });
 }
 
+function validPitchRange(value: unknown): value is PitchRange {
+  if (!record(value, ["low", "high"])) return false;
+  const { low, high } = value;
+  return typeof low === "number" && Number.isInteger(low) && low >= minOctave && low <= initialRange.low &&
+    typeof high === "number" && Number.isInteger(high) && high >= initialRange.high && high <= maxOctave;
+}
+
 function validSong(song: unknown): song is SongData {
-  if (!record(song, ["notes", "tempo", "teacherId", "voiceId", "measures"]) ||
+  if (!record(song, ["notes", "tempo", "teacherId", "voiceId", "measures", "pitchRange"]) ||
       typeof song.tempo !== "number" || !Number.isFinite(song.tempo) || song.tempo < 1 ||
       (song.teacherId !== undefined && !isStyleId(song.teacherId)) ||
       (song.voiceId !== undefined && !isStyleId(song.voiceId)) ||
       !Array.isArray(song.notes)) return false;
 
-  const { measures = 1 } = song;
+  const { measures = 1, pitchRange = initialRange } = song;
+  if (!validPitchRange(pitchRange)) return false;
   if (typeof measures !== "number" || !Number.isInteger(measures) || measures < 1 || measures > maxMeasures) return false;
   const steps = measures * stepsPerMeasure;
   if (song.notes.length > steps) return false;
@@ -63,7 +72,7 @@ function validSong(song: unknown): song is SongData {
   for (const note of song.notes) {
     if (!record(note, ["pitch", "start", "length", "lyric"])) return false;
     const { pitch, start, length, lyric } = note;
-    if (typeof pitch !== "string" || !pitches.includes(pitch) || !singleLine(lyric) ||
+    if (typeof pitch !== "string" || !rowInRange(pitches.indexOf(pitch), pitchRange) || !singleLine(lyric) ||
         typeof start !== "number" || !Number.isInteger(start) || start < 1 ||
         typeof length !== "number" || !Number.isInteger(length) || length < 1 ||
         start + length > steps + 1) return false;
@@ -85,7 +94,7 @@ function checkedProject(value: unknown) {
   }
   if (!talk.every(validLine)) throw new Error("トークの文章・スタイル・調整値・アクセント・モーラを確認してください。");
   if (song !== undefined && !validSong(song)) {
-    throw new Error(`ソングの小節数（1〜${maxMeasures}）・音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。`);
+    throw new Error(`ソングの小節数（1〜${maxMeasures}）・音域・音符・歌詞・テンポ（1 BPM 以上）・スタイルを確認してください。`);
   }
   return { format, version, talk, song };
 }
@@ -97,7 +106,7 @@ function checkSize(file: Blob) {
 export function createProject(lines: TalkLine[], song: SongData) {
   const talk = lines.map(({ text, styleId, adjustments, accents }) => ({ text, styleId, adjustments, accents }));
   // 初期状態ならソングを無効にした環境でも開けるようにする。
-  const hasSong = song.notes.length || song.tempo !== initialTempo ||
+  const hasSong = song.notes.length || song.tempo !== initialTempo || song.pitchRange !== undefined ||
     (song.measures !== undefined && song.measures !== 1) || song.teacherId !== undefined || song.voiceId !== undefined;
   const project = checkedProject({ format, version, talk, song: hasSong ? song : undefined });
   const file = new Blob([JSON.stringify(project)], { type: "application/json" });
