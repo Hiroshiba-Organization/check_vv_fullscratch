@@ -430,3 +430,54 @@ test("Chrome で .vvproj のトラックを選び、取り消しと再読込の�
   assert.deepEqual((await saveSong()).song, expected);
   assert.deepEqual(enginePaths, []);
 });
+
+test("Chrome の通常のキー操作で歌詞の文字と小節をまたぐ音符を別々に切り取り、貼り付けて保存する", async t => {
+  const { page, button, enginePaths } = await openWorkbench(t);
+  await button("ソング").click();
+  await button("小節を追加").click();
+  await button("前の小節").click();
+  await button("C4・16マス目・空き").click();
+  const lyric = page.getByRole("textbox", { name: "歌詞" });
+  await lyric.fill("あ");
+  await lyric.press("Control+a");
+  await lyric.press("Control+x");
+  assert.equal(await lyric.inputValue(), "");
+  await lyric.press("Control+v");
+  assert.equal(await lyric.inputValue(), "あ");
+  await page.getByRole("combobox", { name: "長さ" }).selectOption("3");
+  await button("次の小節").click();
+
+  const continuation = button("C4・17マス目・16マス目から3マス・あ");
+  await continuation.click();
+  await page.keyboard.press("Control+c");
+  assert.equal(await continuation.count(), 1);
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+v");
+  const pasted = button("C4・18マス目・18マス目から3マス・あ");
+  assert.equal(await pasted.count(), 1);
+  assert.ok(await pasted.evaluate(element => element === element.ownerDocument.activeElement));
+  await page.keyboard.press("Control+x");
+  assert.equal(await pasted.count(), 0);
+  await page.keyboard.press("Control+z");
+  assert.equal(await pasted.count(), 1);
+  await page.keyboard.press("Control+y");
+  assert.equal(await pasted.count(), 0);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+v");
+
+  const [download] = await Promise.all([page.waitForEvent("download"), button("編集データを保存").click()]);
+  const file = await download.path();
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).song, {
+    tempo: 120, measures: 2, notes: [{ pitch: "C4", start: 16, length: 3, lyric: "あ" }],
+  });
+  await page.reload();
+  await openProject(page, button, file);
+  await button("ソング").click();
+  await button("次の小節").click();
+  await continuation.click();
+  assert.equal(await lyric.inputValue(), "あ");
+  assert.deepEqual(enginePaths, []);
+});
